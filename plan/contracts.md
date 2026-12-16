@@ -386,3 +386,13 @@ Rollback: revert the merge commit on main.
 ## V-31 Verify the produced disqualification/2 record — kind: verify — verifies S-31
 
 QA (different family, model and reasoning level from the author) reruns the S-31 checks on the frozen tip, recomputes `record_sha256` and `disqualification_id` of the fixture by its own means, and applies mutants: (a) change one byte of the fixture (the byte test fails); (b) change `family` to `s31` in the test's scenario (the family test fails); (c) drop `held_out` from the produced record in a scratch copy of the core (the held_out test fails); (d) compute the id over unsorted evidence in the test's own recomputation (the id test fails).
+
+## S-25 Stage 0, the tier-drop gate, and the route object — kind: implement — epics E1 E2 (amendments 2026-12-16-routing-agent-proposed, 2026-12-16-routing-approved-build-2; interim, not protected)
+
+Requirements: R-61, R-62 (provisional); amends R-16 and R-21. Normative design: `plan/amendments/2026-12-16-routing-agent-proposed.md`, section S-25, with the correction M1 and the Build 2 mapping in `plan/amendments/2026-12-16-routing-approved-build-2.md` (the added test `flash_is_never_assigned_without_both_pre_llm_proofs`). Depends on: V-24 accepted and S-24 merged; S-22 merged. Write prefixes: as the normative section states.
+Steps and checks: as the normative section states, plus the added test. Stage 0 reads decision-evidence/1 only in S-35, not here.
+Rollback: revert the merge commit on main.
+
+## V-25 Verify Stage 0 and the route object — kind: verify — verifies S-25
+
+QA (different family, model and reasoning level from the author) reruns the S-25 checks on the frozen tip, recomputes `inputs_sha256` and `record_sha256` for one record by hand, runs `tier-drop route` for the classify, generate and invoice tasks, and applies the normative section's mutants (a) to (i), plus (j) let a `flash` route through with `specialized_slm_exclusion` null (`flash_is_never_assigned_without_both_pre_llm_proofs`).
