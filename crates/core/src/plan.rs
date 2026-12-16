@@ -122,7 +122,7 @@ pub(crate) fn fitting_models<'r>(
     registry
         .models
         .iter()
-        .filter(|m| m.tier == tier && m.fits(task))
+        .filter(|m| m.tier == tier && m.fits(task) && !m.is_frontier_elite())
         .filter(|m| !needs_binding || m.binds_family(&task.family))
         .collect()
 }
@@ -134,16 +134,19 @@ pub(crate) fn structural_skip<'r>(
     gate: &QosGateResult,
     tier: Tier,
 ) -> Result<Vec<&'r Model>, (SkipReason, String)> {
+    let mut fitting = fitting_models(task, registry, tier);
     if tier == Tier::SystemOne && !task.shape.is_decision() {
-        return Err((
-            SkipReason::ShapeMismatch,
-            format!(
-                "task shape `{}` is not a decision shape (classify, choose, route, yes_no)",
-                task.shape.as_str()
-            ),
-        ));
+        fitting.retain(|m| m.is_deterministic_tool());
+        if fitting.is_empty() {
+            return Err((
+                SkipReason::ShapeMismatch,
+                format!(
+                    "task shape `{}` is not a decision shape (classify, choose, route, yes_no)",
+                    task.shape.as_str()
+                ),
+            ));
+        }
     }
-    let fitting = fitting_models(task, registry, tier);
     if fitting.is_empty() {
         return Err((
             SkipReason::NoProvisionedCandidates,
@@ -251,7 +254,12 @@ fn helper(tier: Tier, task: &Task, registry: &Registry, gate: &QosGateResult) ->
     let pool: Vec<&Model> = registry
         .models
         .iter()
-        .filter(|m| m.tier == up && m.fits_family(&task.family) && gate.is_qualified(&m.id))
+        .filter(|m| {
+            m.tier == up
+                && m.fits_family(&task.family)
+                && gate.is_qualified(&m.id)
+                && !m.is_frontier_elite()
+        })
         .collect();
     by_cost(&pool, registry).first().map(|m| lowest(m))
 }
