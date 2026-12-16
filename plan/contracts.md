@@ -354,3 +354,14 @@ Rollback: revert the merge commit on main.
 ## V-22 Verify trustworthy disqualification — kind: verify — verifies S-22
 
 QA (different family, model and reasoning level from the author) reruns the S-22 checks on the frozen tip and applies mutants: (a) count every attempt regardless of split (the training-side test fails); (b) decide on the point estimate instead of the upper bound (the 1-of-5 test fails); (c) score a missing metric as 0.0 (the unmeasured test fails); (d) accept a /2 policy without `threshold_basis` (its test fails); (e) refuse a /1 disqualification record (the old-record test fails).
+
+## S-23 Money as integer micro-USD — kind: implement — epic E1 (amendment 2026-12-15-money-micro-usd)
+
+Requirements: R-10, R-15, R-16. Normative design: `plan/amendments/2026-12-15-money-micro-usd.md`. Depends on: S-22 merged. Write prefixes: `crates/core/src/`, `crates/core/tests/`, `crates/cli/src/`, `crates/cli/tests/`, `crates/worker/src/`, `registry/`, `skill/references/` (the pages that state cost fields), `adapters/dsh/src/` (only if it writes cost).
+Steps: 1. Tests first, each failing before the change: no money field in the core's public records is a float (a schema test over the generated JSON schemas); an attempt with `cost_micro_usd: null` validates and ranks after a priced attempt of equal quality; a `/1` attempt line with `cost_usd: 0.25` parses as 250000; a `/1` local attempt with `0.0` reads as unpriced; a `/1` registry tariff 0.435 reads as 435000; the example registry prices remote models in micro-USD and leaves local models unpriced; a decision record lists unpriced entries. 2. Implement in the engine (pure). 3. Thread through the CLI, the Worker and the example registry.
+Checks: the root workspace gates and the Worker gates (as S-21) exit 0; the core stays pure; no comment line added in first-party code; `charter check --strict` exit 0; `gitleaks protect --staged --redact` exit 0; the CI run on the frozen head succeeds.
+Rollback: revert the merge commit on main.
+
+## V-23 Verify money as integer micro-USD — kind: verify — verifies S-23
+
+QA (different family, model and reasoning level from the author) reruns the S-23 checks on the frozen tip and applies mutants: (a) read an unpriced cost as 0 (the ranking test fails); (b) make one money field an `f64` again (the schema test fails); (c) round a `/1` float by truncation (the conversion test with a value that rounds differently fails); (d) refuse a `/1` attempt line (the old-record test fails).
