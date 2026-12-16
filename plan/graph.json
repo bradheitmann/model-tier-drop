@@ -435,10 +435,10 @@
     {
       "id": "SRC-plan-contracts",
       "uri": "repo:plan/contracts.md",
-      "content_sha256": "75c093918b47d60c1b22a64c0628a8cb479329b0457f38cf29eac7058a288362",
+      "content_sha256": "1be42175bfecf1cdf7a2c0f99df8a501270d7d08bc68b5e0d3ce3e077452a4cd",
       "kind": "generated",
       "published_date": "2026-10-19",
-      "accessed_date": "2026-10-19",
+      "accessed_date": "2026-12-16",
       "version": null,
       "origin_group": "delegated-plan",
       "read_status": "full"
@@ -446,10 +446,10 @@
     {
       "id": "SRC-plan-coverage",
       "uri": "repo:plan/slice-coverage.md",
-      "content_sha256": "f8c0fb566e4e95a55e7fea32fdf9d51abc90edebfaf41a390ddb4a3a2775201c",
+      "content_sha256": "a4eb0a925102f7ca503eaf5e249eba4e02391c07da189d9ea21b213e7870c368",
       "kind": "generated",
       "published_date": "2026-10-19",
-      "accessed_date": "2026-10-19",
+      "accessed_date": "2026-12-16",
       "version": null,
       "origin_group": "delegated-plan",
       "read_status": "full"
@@ -457,10 +457,10 @@
     {
       "id": "SRC-plan-implementation",
       "uri": "repo:plan/implementation-plan.md",
-      "content_sha256": "a25551e27186f99582e36bf6521b409e9770dc85595887598ff39ed4da6204e8",
+      "content_sha256": "6daa5278eedffa09075099a09ccf27202e19889ab5c7d4835a7875ec1218e915",
       "kind": "generated",
       "published_date": "2026-10-19",
-      "accessed_date": "2026-10-19",
+      "accessed_date": "2026-12-16",
       "version": null,
       "origin_group": "delegated-plan",
       "read_status": "full"
@@ -468,10 +468,10 @@
     {
       "id": "SRC-plan-requirements",
       "uri": "repo:plan/requirements.md",
-      "content_sha256": "7ea8f36c977fa6196132b69d7da1745b0dff28b7a4b6877d1a6ed836fec36206",
+      "content_sha256": "d0119718be07522603cd68080e93a5341d0c5cd19ffdf60ce6d3878c75d8d6bf",
       "kind": "generated",
       "published_date": "2026-10-19",
-      "accessed_date": "2026-10-19",
+      "accessed_date": "2026-12-16",
       "version": null,
       "origin_group": "delegated-plan",
       "read_status": "full"
@@ -501,7 +501,7 @@
     {
       "id": "SRC-plan-amend-routing-approved",
       "uri": "repo:plan/amendments/2026-12-16-routing-approved-build-2.md",
-      "content_sha256": "6090466ebb14ccf9cbccb61eb9d446f0d0a79b148a5734065c37bc611c54e630",
+      "content_sha256": "e0e6f438fedd4a24aa5f788034793f966749700a578bc3969a3a59fb00cf66ba",
       "kind": "generated",
       "published_date": "2026-12-16",
       "accessed_date": "2026-12-16",
