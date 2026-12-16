@@ -123,6 +123,8 @@ pub struct Model {
     /// counts as a different lineage in `adjacent`. A model-atlas card fact (amendment 2026-10-31).
     #[serde(default)]
     pub lineage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas_ref: Option<String>,
     /// Free text.
     pub notes: String,
 }
@@ -220,6 +222,34 @@ fn issue(code: &str, message: String) -> Issue {
     }
 }
 
+fn is_card_slug(s: &str) -> bool {
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-')
+}
+
+fn is_export_version(s: &str) -> bool {
+    let Some((date, n)) = s.split_once('-') else {
+        return false;
+    };
+    let parts: Vec<&str> = date.split('.').collect();
+    parts.len() == 3
+        && parts[0].len() == 4
+        && parts[1].len() == 2
+        && parts[2].len() == 2
+        && parts.iter().all(|p| p.bytes().all(|b| b.is_ascii_digit()))
+        && !n.is_empty()
+        && n.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn is_atlas_ref(s: &str) -> bool {
+    s.strip_prefix("model-atlas:")
+        .and_then(|rest| rest.split_once('@'))
+        .is_some_and(|(card, version)| is_card_slug(card) && is_export_version(version))
+}
+
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10
@@ -250,6 +280,14 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
         issues.push(issue(
             "lineage_requires_registry_v2",
             format!("a {REGISTRY_V1} registry cannot carry `lineage`; label it {REGISTRY_V2}"),
+        ));
+    }
+    if registry.schema_version == REGISTRY_V1
+        && registry.models.iter().any(|m| m.atlas_ref.is_some())
+    {
+        issues.push(issue(
+            "atlas_ref_requires_registry_v2",
+            format!("a {REGISTRY_V1} registry cannot carry `atlas_ref`; label it {REGISTRY_V2}"),
         ));
     }
     if !is_date(&registry.as_of) {
@@ -283,6 +321,17 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
                     m.id, m.deployment_id
                 ),
             ));
+        }
+        if let Some(reference) = &m.atlas_ref {
+            if !is_atlas_ref(reference) {
+                issues.push(issue(
+                    "atlas_ref_malformed",
+                    format!(
+                        "model `{}` has atlas_ref `{reference}`; expected model-atlas:<card>@<YYYY.MM.DD-N> with a lower-case card id",
+                        m.id
+                    ),
+                ));
+            }
         }
         // decision: an empty `shapes` means any shape, which includes non-decision shapes,
         // so a tier-1 model must list its decision shapes explicitly.
@@ -362,12 +411,12 @@ mod tests {
         validate_registry(r).into_iter().map(|i| i.code).collect()
     }
 
-    // the example with every lineage removed, at the given schema_version
     fn without_lineage(version: &str) -> Registry {
         let mut r = Registry::example();
         r.schema_version = version.to_string();
         for m in &mut r.models {
             m.lineage = None;
+            m.atlas_ref = None;
         }
         r
     }
