@@ -17,7 +17,11 @@
       "properties": {
         "description": { "type": "string", "minLength": 1 },
         "command": { "type": "string", "minLength": 1 },
-        "proven_on": { "type": "string" }
+        "proven_on": { "type": "string" },
+        "proven_by_run": { "type": "string", "description": "slice-zero-1: the id of the run that set proven_on (a hosted run id, or the run's name in its evidence). The lead sets it from a real run; charter never writes it." },
+        "proven_by_sha256": { "type": "string", "description": "slice-zero-1: the sha256 of that run's receipt manifest, or of its saved log for a hosted run (64 lowercase hex characters)." },
+        "proven_configuration": { "type": "string", "description": "slice-zero-1: one line naming the configuration the run declared at creation, any declared fallback included." },
+        "proven_signed_by": { "type": "string", "description": "slice-zero-1: the second seat that re-read the evidence and signed the hash, with the time." }
       }
     },
     "verification_budget": {
@@ -28,7 +32,23 @@
         "qa_attempts_per_slice": { "type": "integer", "minimum": 1 },
         "repair_cycles_per_slice": { "type": "integer", "minimum": 1 },
         "review_families_required": { "type": "integer", "minimum": 1 },
+        "round_ablation": { "enum": ["required", "optional"], "description": "Require external round ablation evidence when accepting newly dispatched work." },
         "seat_evidence": { "enum": ["required", "optional"], "description": "gaps-receipt-1: \"required\" refuses an accepted receipt unless every verifier carries a charter.seat-evidence/1 record (slices already accepted with their receipt are not re-judged). Set it only after every hook, CI job and seat runs a pin carrying this key: an older binary's check --strict refuses it as an unexpected field." }
+      }
+    },
+    "style": {
+      "type": "object",
+      "description": "style-pin-1: the authoring style every role brief carries. Absent, or name = \"hashimoto\", is the style embedded in charter; name = \"off\" turns it off; any other name loads the summary whose sha256 is digest from code-like's store.",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "digest": {
+          "type": "string",
+          "minLength": 1
+        }
       }
     },
     "land_check": {
