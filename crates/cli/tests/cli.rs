@@ -788,7 +788,8 @@ fn split_into(dir: &Path, ledger: &str, fraction: f64) {
         })
         .collect();
     std::fs::write(dir.join("items.json"), Value::Array(items).to_string()).unwrap();
-    let mut policy: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("policy.json")).unwrap()).unwrap();
+    let mut policy: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("policy.json")).unwrap()).unwrap();
     policy["holdout"]["fraction"] = serde_json::json!(fraction);
     std::fs::write(dir.join("split-policy.json"), policy.to_string()).unwrap();
     let o = run(
@@ -837,7 +838,10 @@ fn attempt_record_assesses_disqualification_on_the_ledgers_held_out_items_only()
     assert_eq!(d["held_out"]["passes"], 0);
     assert_eq!(d["held_out"]["confidence"], 0.95);
     assert_eq!(d["held_out"]["judge_kinds"]["model"], 5);
-    assert_eq!(lines(&dir.join("ledger-held/disqualifications.jsonl")).len(), 1);
+    assert_eq!(
+        lines(&dir.join("ledger-held/disqualifications.jsonl")).len(),
+        1
+    );
     let verify = run(dir, &["ledger", "verify", "--ledger", "ledger-held"], None);
     assert_eq!(code(&verify), 0);
 }

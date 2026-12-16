@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::attempt::{check_floors, Attempt, FloorResult, Outcome};
 use crate::candidate::Candidate;
-use crate::canonical::{seal, short_id};
+use crate::canonical::{accepted_schema_version, seal, short_id};
 use crate::disqualification::Disqualification;
 use crate::plan::{in_force_ids, ladder, structural_skip, tiers_considered};
 use crate::policy::Policy;
@@ -84,11 +84,29 @@ pub struct RankEntry {
     pub latency_ms: u64,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UnmeasuredEntry {
+    pub candidate: Candidate,
+    pub attempt_id: String,
+    pub missing_metrics: Vec<String>,
+    pub cost_usd: f64,
+    pub latency_ms: u64,
+}
+
+pub const ROUTING_DECISION_V1: &str = "tier-drop.routing_decision/1";
+pub const ROUTING_DECISION_V2: &str = "tier-drop.routing_decision/2";
 /// Schema version written on every `RoutingDecision` record.
-pub const ROUTING_DECISION_SCHEMA_VERSION: &str = "tier-drop.routing_decision/1";
+pub const ROUTING_DECISION_SCHEMA_VERSION: &str = ROUTING_DECISION_V2;
 
 fn default_routing_decision_schema_version() -> String {
-    ROUTING_DECISION_SCHEMA_VERSION.to_string()
+    ROUTING_DECISION_V1.to_string()
+}
+
+fn accepted_routing_decision_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    accepted_schema_version(deserializer, &[ROUTING_DECISION_V1, ROUTING_DECISION_V2])
 }
 
 /// The routing record left behind every task.
@@ -96,7 +114,10 @@ fn default_routing_decision_schema_version() -> String {
 #[serde(deny_unknown_fields)]
 pub struct RoutingDecision {
     /// Record schema version; defaults to `tier-drop.routing_decision/1` when omitted on input.
-    #[serde(default = "default_routing_decision_schema_version")]
+    #[serde(
+        default = "default_routing_decision_schema_version",
+        deserialize_with = "accepted_routing_decision_version"
+    )]
     pub schema_version: String,
     /// `rd-` followed by 16 hex characters.
     pub decision_id: String,
@@ -112,6 +133,8 @@ pub struct RoutingDecision {
     pub winner: Option<Winner>,
     /// Qualified attempts, lowest ladder tier first, each tier ordered by the band rule.
     pub ranking: Vec<RankEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unmeasured: Vec<UnmeasuredEntry>,
     /// The task's review profile.
     pub review: Review,
     /// `record_sha256` of the policy used.
@@ -123,17 +146,37 @@ pub struct RoutingDecision {
     pub record_sha256: String,
 }
 
-/// Mean of the attempt's metrics named in `policy.required_floors` (missing counts as 0).
-fn quality(attempt: &Attempt, policy: &Policy) -> f64 {
-    if policy.required_floors.is_empty() {
-        return 0.0;
+enum Standing {
+    Measured(f64),
+    Unmeasured(Vec<String>),
+}
+
+fn standing(task: &Task, attempt: &Attempt, policy: &Policy) -> Option<Standing> {
+    if attempt.outcome != Outcome::Answered {
+        return None;
     }
-    let sum: f64 = policy
+    let floors = check_floors(task, attempt, policy);
+    if floors.failures.iter().any(|f| f.observed.is_some()) {
+        return None;
+    }
+    if !floors.failures.is_empty() {
+        return Some(Standing::Unmeasured(
+            floors.failures.into_iter().map(|f| f.metric).collect(),
+        ));
+    }
+    quality(attempt, policy).map(Standing::Measured)
+}
+
+fn quality(attempt: &Attempt, policy: &Policy) -> Option<f64> {
+    if policy.required_floors.is_empty() {
+        return Some(0.0);
+    }
+    let values: Option<Vec<f64>> = policy
         .required_floors
         .iter()
-        .map(|m| attempt.metrics.get(m).copied().unwrap_or(0.0))
-        .sum();
-    sum / policy.required_floors.len() as f64
+        .map(|m| attempt.metrics.get(m).copied())
+        .collect();
+    values.map(|v| v.iter().sum::<f64>() / v.len() as f64)
 }
 
 /// Order entries by quality band, then relative cost band, then latency.
@@ -198,29 +241,52 @@ pub fn decide(
     };
 
     // Qualified attempts grouped by tier in ladder order, each group ranked by the band rule.
+    let mut measured: Vec<(Tier, RankEntry)> = Vec::new();
+    let mut unmeasured: Vec<(Tier, UnmeasuredEntry)> = Vec::new();
+    for a in &mine {
+        match standing(task, a, policy) {
+            Some(Standing::Measured(quality)) => measured.push((
+                tier_of(a),
+                RankEntry {
+                    candidate: a.candidate.clone(),
+                    attempt_id: a.attempt_id.clone(),
+                    quality,
+                    cost_usd: a.cost_usd,
+                    latency_ms: a.latency_ms,
+                },
+            )),
+            Some(Standing::Unmeasured(missing_metrics)) => unmeasured.push((
+                tier_of(a),
+                UnmeasuredEntry {
+                    candidate: a.candidate.clone(),
+                    attempt_id: a.attempt_id.clone(),
+                    missing_metrics,
+                    cost_usd: a.cost_usd,
+                    latency_ms: a.latency_ms,
+                },
+            )),
+            None => {}
+        }
+    }
     let mut ranking: Vec<(Tier, RankEntry)> = Vec::new();
-    let mut tiers_with_qualified: Vec<Tier> = mine
-        .iter()
-        .filter(|a| a.outcome == Outcome::Answered && check_floors(task, a, policy).passed)
-        .map(|a| tier_of(a))
-        .collect();
+    let mut tiers_with_qualified: Vec<Tier> = measured.iter().map(|(t, _)| *t).collect();
     tiers_with_qualified.sort_by_key(|t| (position(*t), *t));
     tiers_with_qualified.dedup();
     for tier in &tiers_with_qualified {
-        let entries: Vec<RankEntry> = mine
+        let entries: Vec<RankEntry> = measured
             .iter()
-            .filter(|a| tier_of(a) == *tier)
-            .filter(|a| a.outcome == Outcome::Answered && check_floors(task, a, policy).passed)
-            .map(|a| RankEntry {
-                candidate: a.candidate.clone(),
-                attempt_id: a.attempt_id.clone(),
-                quality: quality(a, policy),
-                cost_usd: a.cost_usd,
-                latency_ms: a.latency_ms,
-            })
+            .filter(|(t, _)| t == tier)
+            .map(|(_, e)| e.clone())
             .collect();
         ranking.extend(rank(entries, policy).into_iter().map(|e| (*tier, e)));
     }
+    unmeasured.sort_by(|(ta, a), (tb, b)| {
+        (position(*ta), *ta)
+            .cmp(&(position(*tb), *tb))
+            .then(a.cost_usd.total_cmp(&b.cost_usd))
+            .then(a.latency_ms.cmp(&b.latency_ms))
+            .then(a.attempt_id.cmp(&b.attempt_id))
+    });
 
     // decision: a tier with an in-force disqualification cannot supply the winner, even if one
     // of this task's attempts in it cleared the floors; the winner is the first ranked entry
@@ -316,6 +382,7 @@ pub fn decide(
         tiers,
         winner,
         ranking: ranking.into_iter().map(|(_, e)| e).collect(),
+        unmeasured: unmeasured.into_iter().map(|(_, u)| u).collect(),
         review: task.review.clone(),
         policy_sha256: seal(policy),
         decided_at,
@@ -629,12 +696,18 @@ mod tests {
         assert!(d.unmeasured.is_empty());
         assert_eq!(serde_json::to_value(&d).unwrap(), v);
         let mut unversioned = v.clone();
-        unversioned.as_object_mut().unwrap().remove("schema_version");
+        unversioned
+            .as_object_mut()
+            .unwrap()
+            .remove("schema_version");
         let d: RoutingDecision = serde_json::from_value(unversioned).unwrap();
         assert_eq!(d.schema_version, "tier-drop.routing_decision/1");
         let mut newer = v;
         newer["schema_version"] = serde_json::json!("tier-drop.routing_decision/3");
         let e = serde_json::from_value::<RoutingDecision>(newer).unwrap_err();
-        assert!(e.to_string().contains("tier-drop.routing_decision/3"), "{e}");
+        assert!(
+            e.to_string().contains("tier-drop.routing_decision/3"),
+            "{e}"
+        );
     }
 }

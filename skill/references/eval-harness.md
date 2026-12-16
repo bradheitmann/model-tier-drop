@@ -49,12 +49,22 @@ An eval attempt is an ordinary attempt with `eval_item_id` set. Route each eval 
 
 ## From attempts to a disqualification
 
-After every attempt, `tier-drop attempt record` calls `assess_disqualification` for the family and tier. It assesses only `floors_not_met`. A disqualification is appended when both hold:
+Only attempts on held-out items count. An attempt counts when its `eval_item_id` names an item that the family's `EvalSplit` assigns to the held-out side. An attempt with no `eval_item_id`, or whose item is on the training side or missing from the split, never counts, neither toward the threshold nor toward coverage. A tier that fails every training-side attempt is therefore not disqualified.
 
-1. **Full coverage** (`policy.disqualify.require_full_coverage`, default true): every candidate the tier offers for the task has at least one attempt. That is every model and reasoning level, then the panel, cascade and draft when a next-tier helper exists.
-2. **Enough failing evidence**: at least `policy.disqualify.min_attempts` attempts (default 5) and a pass rate at or below `policy.disqualify.max_pass_rate` (default 0.5).
+After every attempt, `tier-drop attempt record` takes the latest split in `DIR/eval-splits.jsonl` whose `family` names the attempt's family. With no such split it assesses nothing. Otherwise it calls `assess_disqualification` for the family and tier. It assesses only `floors_not_met`. A disqualification is appended when both hold:
 
-Four failing attempts with `min_attempts: 5` produce nothing. Five, with full coverage, produce `floors_not_met` with the attempt ids as `evidence`. The record's `disqualification_id` is `dq-` plus the first 16 hex characters of SHA-256 over the family, the tier and the sorted evidence attempt ids, and its `decided_at` is the latest `recorded_at` among those attempts, so the same evidence always gives the same record. The MCP tool `assess_disqualification` takes `{ family, tier, task, registry, attempts, policy? }`; it needs the registry to list the tier's candidates for the coverage rule and takes `registry_as_of` from it. Attempts on held-out items are the strongest evidence, because they measure the tier on sources it has never seen.
+1. **Full coverage** (`policy.disqualify.require_full_coverage`, default true): every candidate the tier offers for the task has at least one held-out attempt. That is every model and reasoning level, then the panel, cascade and draft when a next-tier helper exists.
+2. **Enough failing evidence**: at least `policy.disqualify.min_attempts` held-out attempts (default 5), and the upper bound of the Wilson score interval of their pass rate, at `policy.disqualify.confidence` (default 0.95), is at or below `policy.disqualify.max_pass_rate` (default 0.5).
+
+The interval accounts for how few attempts there are. At the defaults, 0 passes in 5 held-out attempts give the interval [0, 0.4345] and disqualify the tier. 1 pass in 5 gives a point estimate of 0.2 but the interval [0.0362, 0.6245], whose upper bound is above 0.5, so the tier is not disqualified until more evidence exists. The supported confidences are 0.9, 0.95 and 0.99.
+
+Four failing attempts with `min_attempts: 5` produce nothing. Five, with full coverage, produce `floors_not_met` with the attempt ids as `evidence`. The record (`tier-drop.disqualification/2`) carries `held_out`: `n`, `passes`, `point_estimate`, `lower_bound`, `upper_bound`, `confidence`, and `judge_kinds`, the count of counted attempts per judge kind (`deterministic`, `model`, `human`). Judge kinds are counted, not weighted: no measured reliability per judge kind exists yet, and a weight chosen without one would be another unsourced threshold. The record's `disqualification_id` is `dq-` plus the first 16 hex characters of SHA-256 over the family, the tier and the sorted evidence attempt ids, and its `decided_at` is the latest `recorded_at` among those attempts, so the same evidence always gives the same record. Records written as `tier-drop.disqualification/1` still read and are never rewritten. The MCP tool `assess_disqualification` takes `{ family, tier, task, registry, attempts, split, policy? }`; it needs the registry to list the tier's candidates for the coverage rule and takes `registry_as_of` from it.
+
+## Where the threshold comes from
+
+`policy.disqualify.threshold_basis` records why `min_attempts` and `max_pass_rate` have the values they have. It is `{ "kind": "guess", "source": … }` or `{ "kind": "measurement", "source": … }`, and `source` must not be empty. The default policy states `guess`: no measured source for 0.5 or 5 exists, so it cites the amendment that introduced the basis and the 2026-11-11 consumer feedback that found none. Replace it with `measurement` and the eval run or study it comes from once you have measured the threshold on real tasks.
+
+A `tier-drop.policy/2` file must state `threshold_basis` and `confidence`. A `tier-drop.policy/1` file still reads: it may not carry either field, and it is read as `guess` with source `unrecorded (tier-drop.policy/1)` at confidence 0.95.
 
 Structural reasons (`shape_mismatch`, `no_provisioned_candidates`, `no_qos_qualified_candidates`) are never written as disqualification records. They are reported in the plan and in the decision's `tiers[]`.
 

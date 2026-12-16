@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 // The alias only keeps a local editor hook from misreading the name; it is the core function.
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
-    Attempt, Candidate, Disqualification, EvalItem, Floor, ModelRef, Policy, Registry, Task, Tier,
+    Attempt, Candidate, Disqualification, EvalItem, EvalSplit, Floor, ModelRef, Policy, Registry,
+    Task, Tier,
 };
 
 use crate::assets;
@@ -172,16 +173,17 @@ pub fn list() -> Value {
         tool(
             "assess_disqualification",
             "Assess disqualification",
-            "Whether the recorded attempts disqualify a tier for a task family under the policy. Returns { disqualification } (null when the evidence does not meet the threshold or coverage). registry_as_of is the registry's as_of.",
+            "Whether the recorded attempts on the family's held-out eval items disqualify a tier under the policy: only attempts whose eval_item_id the split holds out count, and the tier is disqualified when the Wilson upper bound of their pass rate is at or below max_pass_rate. Returns { disqualification } (null when the evidence does not meet the threshold or coverage). registry_as_of is the registry's as_of.",
             input_schema(
                 json!({
                     "family": { "type": "string", "description": "The task family." },
                     "tier": { "type": "string", "enum": TIERS, "description": "The tier under assessment." },
                     "task": task, "registry": registry,
                     "attempts": records("attempt", "Attempts in the family"),
+                    "split": record("eval_split", "The family's EvalSplit; only attempts on its held-out items count"),
                     "policy": policy_prop(),
                 }),
-                &["family", "tier", "task", "registry", "attempts"],
+                &["family", "tier", "task", "registry", "attempts", "split"],
             ),
         ),
         tool(
@@ -338,6 +340,7 @@ struct AssessArgs {
     task: Task,
     registry: Registry,
     attempts: Vec<Attempt>,
+    split: EvalSplit,
     policy: Option<Policy>,
 }
 
@@ -458,6 +461,7 @@ pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
                 &a.family,
                 a.tier,
                 &a.attempts,
+                &a.split,
                 &a.task,
                 &a.registry,
                 &a.registry.as_of,
@@ -754,7 +758,11 @@ pub(crate) mod tests {
         let mut items: Vec<Value> = holdout
             .iter()
             .map(|id| json!({ "item_id": id, "split": "holdout" }))
-            .chain(train.iter().map(|id| json!({ "item_id": id, "split": "train" })))
+            .chain(
+                train
+                    .iter()
+                    .map(|id| json!({ "item_id": id, "split": "train" })),
+            )
             .collect();
         items.sort_by(|a, b| a["item_id"].as_str().cmp(&b["item_id"].as_str()));
         json!({

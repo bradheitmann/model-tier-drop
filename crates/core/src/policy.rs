@@ -1,16 +1,19 @@
 //! Routing policy: floors, ranking bands, disqualification thresholds, compositions and holdout.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// The default policy file, embedded at compile time.
 pub const POLICY_DEFAULT_JSON: &str = include_str!("../../../registry/policy.default.json");
 
-/// Routing policy (`tier-drop.policy/1`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+pub const POLICY_V1: &str = "tier-drop.policy/1";
+pub const POLICY_V2: &str = "tier-drop.policy/2";
+pub const POLICY_V1_THRESHOLD_SOURCE: &str = "unrecorded (tier-drop.policy/1)";
+pub const POLICY_V1_CONFIDENCE_GUESS: Confidence = Confidence::P95;
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Policy {
-    /// Always `tier-drop.policy/1`.
     pub schema_version: String,
     /// Try a tailored model first when one is bound to the task family.
     pub tailored_first: bool,
@@ -44,11 +47,110 @@ pub struct Policy {
 pub struct DisqualifyPolicy {
     /// Minimum number of attempts before a tier can be disqualified.
     pub min_attempts: u64,
-    /// Disqualify when the pass rate is at or below this value.
     pub max_pass_rate: f64,
     /// Require an attempt for every candidate the tier offers before `floors_not_met` (default true).
     #[serde(default = "default_true")]
     pub require_full_coverage: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub threshold_basis: Option<ThresholdBasis>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<Confidence>,
+}
+
+impl DisqualifyPolicy {
+    pub fn threshold_basis(&self) -> ThresholdBasis {
+        self.threshold_basis
+            .clone()
+            .unwrap_or_else(|| ThresholdBasis::Guess {
+                source: ThresholdSource(POLICY_V1_THRESHOLD_SOURCE.to_string()),
+            })
+    }
+
+    pub fn confidence(&self) -> Confidence {
+        self.confidence.unwrap_or(POLICY_V1_CONFIDENCE_GUESS)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ThresholdBasis {
+    Guess { source: ThresholdSource },
+    Measurement { source: ThresholdSource },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "String", into = "String")]
+pub struct ThresholdSource(String);
+
+impl ThresholdSource {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ThresholdSource {
+    type Error = String;
+
+    fn try_from(source: String) -> Result<Self, Self::Error> {
+        if source.trim().is_empty() {
+            Err("threshold_basis.source is empty; name the amendment, eval run or measurement the threshold comes from".to_string())
+        } else {
+            Ok(ThresholdSource(source))
+        }
+    }
+}
+
+impl From<ThresholdSource> for String {
+    fn from(source: ThresholdSource) -> String {
+        source.0
+    }
+}
+
+const Z_TWO_SIDED_0_90: f64 = 1.644_853_626_951_472_2;
+const Z_TWO_SIDED_0_95: f64 = 1.959_963_984_540_054;
+const Z_TWO_SIDED_0_99: f64 = 2.575_829_303_548_900_4;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "f64", into = "f64")]
+pub enum Confidence {
+    P90,
+    P95,
+    P99,
+}
+
+impl Confidence {
+    pub fn z(self) -> f64 {
+        match self {
+            Confidence::P90 => Z_TWO_SIDED_0_90,
+            Confidence::P95 => Z_TWO_SIDED_0_95,
+            Confidence::P99 => Z_TWO_SIDED_0_99,
+        }
+    }
+}
+
+impl TryFrom<f64> for Confidence {
+    type Error = String;
+
+    fn try_from(level: f64) -> Result<Self, Self::Error> {
+        [Confidence::P90, Confidence::P95, Confidence::P99]
+            .into_iter()
+            .find(|c| f64::from(*c) == level)
+            .ok_or_else(|| {
+                format!(
+                    "confidence {level} is not supported; this build supports 0.9, 0.95 and 0.99"
+                )
+            })
+    }
+}
+
+impl From<Confidence> for f64 {
+    fn from(confidence: Confidence) -> f64 {
+        match confidence {
+            Confidence::P90 => 0.9,
+            Confidence::P95 => 0.95,
+            Confidence::P99 => 0.99,
+        }
+    }
 }
 
 fn default_true() -> bool {
@@ -79,6 +181,93 @@ pub struct HoldoutPolicy {
     pub fraction: f64,
     /// Seed hashed with each source family.
     pub seed: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PolicyFile {
+    schema_version: String,
+    tailored_first: bool,
+    required_floors: Vec<String>,
+    quality_band: f64,
+    cost_band: f64,
+    disqualify: DisqualifyPolicy,
+    panel: PanelPolicy,
+    cascade: CascadePolicy,
+    allow_unmeasured_qos: bool,
+    #[serde(default = "default_true")]
+    prefer_open_weight: bool,
+    #[serde(default = "default_true")]
+    prefer_local: bool,
+    holdout: HoldoutPolicy,
+}
+
+impl TryFrom<PolicyFile> for Policy {
+    type Error = String;
+
+    fn try_from(f: PolicyFile) -> Result<Self, Self::Error> {
+        let d = &f.disqualify;
+        match f.schema_version.as_str() {
+            POLICY_V1 => {
+                let carried: Vec<&str> = [
+                    d.threshold_basis.is_some().then_some("disqualify.threshold_basis"),
+                    d.confidence.is_some().then_some("disqualify.confidence"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if !carried.is_empty() {
+                    return Err(format!(
+                        "a {POLICY_V1} policy cannot carry {}; set schema_version to {POLICY_V2}",
+                        carried.join(" or ")
+                    ));
+                }
+            }
+            POLICY_V2 => {
+                let missing: Vec<&str> = [
+                    d.threshold_basis.is_none().then_some(
+                        "disqualify.threshold_basis ({ \"kind\": \"guess\" | \"measurement\", \"source\": … })",
+                    ),
+                    d.confidence.is_none().then_some("disqualify.confidence (0.9, 0.95 or 0.99)"),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                if !missing.is_empty() {
+                    return Err(format!(
+                        "a {POLICY_V2} policy requires {}",
+                        missing.join(" and ")
+                    ));
+                }
+            }
+            other => {
+                return Err(format!(
+                    "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1} and {POLICY_V2}; a newer version needs a newer tier-drop"
+                ))
+            }
+        }
+        Ok(Policy {
+            schema_version: f.schema_version,
+            tailored_first: f.tailored_first,
+            required_floors: f.required_floors,
+            quality_band: f.quality_band,
+            cost_band: f.cost_band,
+            disqualify: f.disqualify,
+            panel: f.panel,
+            cascade: f.cascade,
+            allow_unmeasured_qos: f.allow_unmeasured_qos,
+            prefer_open_weight: f.prefer_open_weight,
+            prefer_local: f.prefer_local,
+            holdout: f.holdout,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Policy {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let file = PolicyFile::deserialize(deserializer)?;
+        Policy::try_from(file).map_err(serde::de::Error::custom)
+    }
 }
 
 impl Default for Policy {
@@ -244,7 +433,8 @@ mod tests {
 
     #[test]
     fn threshold_basis_v1_policy_reads_as_an_unrecorded_guess_at_0_95() {
-        let p: Policy = serde_json::from_str(POLICY_V1_WRITTEN_BEFORE_S22).expect("a /1 policy parses");
+        let p: Policy =
+            serde_json::from_str(POLICY_V1_WRITTEN_BEFORE_S22).expect("a /1 policy parses");
         assert_eq!(p.schema_version, "tier-drop.policy/1");
         assert_eq!(
             p.disqualify.threshold_basis(),

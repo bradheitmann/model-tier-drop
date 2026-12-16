@@ -96,6 +96,24 @@ pub struct EvalSplit {
     pub record_sha256: String,
 }
 
+impl EvalSplit {
+    pub fn covers_family(&self, family: &str) -> bool {
+        self.family.split(',').any(|f| f == family)
+    }
+
+    pub fn holds_out(&self, family: &str, item_id: &str) -> bool {
+        let mut assignments = self
+            .items
+            .iter()
+            .filter(|i| i.item_id == item_id)
+            .map(|i| i.split)
+            .peekable();
+        self.covers_family(family)
+            && assignments.peek().is_some()
+            && assignments.all(|s| s == Split::Holdout)
+    }
+}
+
 /// Schema version written on every `EvalRun` record.
 pub const EVAL_RUN_SCHEMA_VERSION: &str = "tier-drop.eval_run/1";
 

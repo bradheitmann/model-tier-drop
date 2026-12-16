@@ -118,11 +118,7 @@ pub fn attempt(
     }
 }
 
-pub fn split_for(
-    family: &str,
-    holdout: &[&str],
-    train: &[&str],
-) -> crate::eval::EvalSplit {
+pub fn split_for(family: &str, holdout: &[&str], train: &[&str]) -> crate::eval::EvalSplit {
     let mut items: Vec<crate::eval::SplitItem> = holdout
         .iter()
         .map(|id| crate::eval::SplitItem {

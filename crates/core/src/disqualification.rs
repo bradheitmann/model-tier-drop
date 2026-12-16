@@ -3,10 +3,11 @@
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
-use crate::attempt::{check_floors, Attempt};
-use crate::canonical::{seal, short_id};
+use crate::attempt::{check_floors, Attempt, JudgeKind};
+use crate::canonical::{accepted_schema_version, seal, short_id};
+use crate::eval::EvalSplit;
 use crate::plan::{fitting_models, structural_skip, tier_offer, SkipReason};
-use crate::policy::Policy;
+use crate::policy::{Confidence, Policy};
 use crate::qos::{qos_gate, ExclusionReason};
 use crate::registry::Registry;
 use crate::task::Task;
@@ -30,11 +31,72 @@ pub enum DisqualificationReason {
     Operator,
 }
 
+pub const DISQUALIFICATION_V1: &str = "tier-drop.disqualification/1";
+pub const DISQUALIFICATION_V2: &str = "tier-drop.disqualification/2";
 /// Schema version written on every `Disqualification` record.
-pub const DISQUALIFICATION_SCHEMA_VERSION: &str = "tier-drop.disqualification/1";
+pub const DISQUALIFICATION_SCHEMA_VERSION: &str = DISQUALIFICATION_V2;
 
 fn default_disqualification_schema_version() -> String {
-    DISQUALIFICATION_SCHEMA_VERSION.to_string()
+    DISQUALIFICATION_V1.to_string()
+}
+
+fn accepted_disqualification_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    accepted_schema_version(deserializer, &[DISQUALIFICATION_V1, DISQUALIFICATION_V2])
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct JudgeKindTally {
+    pub deterministic: u64,
+    pub model: u64,
+    pub human: u64,
+}
+
+impl JudgeKindTally {
+    fn count(&mut self, kind: JudgeKind) {
+        match kind {
+            JudgeKind::Deterministic => self.deterministic += 1,
+            JudgeKind::Model => self.model += 1,
+            JudgeKind::Human => self.human += 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeldOutPassRate {
+    pub n: u64,
+    pub passes: u64,
+    pub point_estimate: f64,
+    pub lower_bound: f64,
+    pub upper_bound: f64,
+    pub confidence: Confidence,
+    pub judge_kinds: JudgeKindTally,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WilsonInterval {
+    pub lower: f64,
+    pub upper: f64,
+}
+
+pub fn wilson_interval(passes: u64, n: u64, confidence: Confidence) -> Option<WilsonInterval> {
+    if n == 0 || passes > n {
+        return None;
+    }
+    let n = n as f64;
+    let p = passes as f64 / n;
+    let z = confidence.z();
+    let z2 = z * z;
+    let denominator = 1.0 + z2 / n;
+    let centre = (p + z2 / (2.0 * n)) / denominator;
+    let half_width = (z / denominator) * (p * (1.0 - p) / n + z2 / (4.0 * n * n)).sqrt();
+    Some(WilsonInterval {
+        lower: (centre - half_width).max(0.0),
+        upper: (centre + half_width).min(1.0),
+    })
 }
 
 /// A recorded disqualification of (family, tier), bound to the registry date it was decided under.
@@ -42,7 +104,10 @@ fn default_disqualification_schema_version() -> String {
 #[serde(deny_unknown_fields)]
 pub struct Disqualification {
     /// Record schema version; defaults to `tier-drop.disqualification/1` when omitted on input.
-    #[serde(default = "default_disqualification_schema_version")]
+    #[serde(
+        default = "default_disqualification_schema_version",
+        deserialize_with = "accepted_disqualification_version"
+    )]
     pub schema_version: String,
     /// `dq-` followed by 16 hex characters.
     pub disqualification_id: String,
@@ -63,6 +128,8 @@ pub struct Disqualification {
     /// Expiry time, or null for none. The engine has no clock and never reads this field: the
     /// caller that owns the clock (the CLI) drops expired records before passing them in.
     pub expires_at: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_out: Option<HeldOutPassRate>,
     /// SHA-256 over the canonical JSON without this field.
     #[serde(default)]
     pub record_sha256: String,
@@ -82,29 +149,28 @@ impl Disqualification {
 }
 
 /// A `floors_not_met` disqualification of (family, tier), or None.
-///
-/// When `policy.disqualify.require_full_coverage` is true (the default), every candidate the tier
-/// offers for `task` must first have at least one attempt in this family and tier (an equal
-/// `Candidate` value). The candidates are the same list `plan_next` builds, ignoring which have
-/// been tried: every single model × reasoning level, then the panel, cascade and draft when a
-/// next-tier helper is QoS-qualified. Incomplete coverage returns None. Only then does the
-/// threshold apply: at least `min_attempts` attempts with a pass rate at or below `max_pass_rate`.
-/// With `require_full_coverage: false` only the threshold applies.
 // decision: the contract signature has no registry, but the candidate list cannot be built
 // without one, so `registry` is an added parameter. `registry_as_of` stays separate so the
 // caller states which registry date the record binds to.
+#[allow(clippy::too_many_arguments)]
 pub fn assess_disqualification(
     family: &str,
     tier: Tier,
     attempts: &[Attempt],
+    split: &EvalSplit,
     task: &Task,
     registry: &Registry,
     registry_as_of: &str,
     policy: &Policy,
 ) -> Option<Disqualification> {
-    let relevant: Vec<&Attempt> = attempts
+    let counted: Vec<&Attempt> = attempts
         .iter()
         .filter(|a| a.family == family && a.tier == tier)
+        .filter(|a| {
+            a.eval_item_id
+                .as_deref()
+                .is_some_and(|item| split.holds_out(family, item))
+        })
         .collect();
     if policy.disqualify.require_full_coverage {
         let gate = qos_gate(registry, task, policy);
@@ -112,29 +178,35 @@ pub fn assess_disqualification(
         // complete and only the threshold decides.
         let covered = tier_offer(task, registry, &gate, tier, policy)
             .iter()
-            .all(|c| relevant.iter().any(|a| &a.candidate == c));
+            .all(|c| counted.iter().any(|a| &a.candidate == c));
         if !covered {
             return None;
         }
     }
-    let n = relevant.len();
-    if n == 0 || (n as u64) < policy.disqualify.min_attempts {
+    let n = counted.len() as u64;
+    if n == 0 || n < policy.disqualify.min_attempts {
         return None;
     }
-    let passed = relevant
+    let passes = counted
         .iter()
         .filter(|a| check_floors(task, a, policy).passed)
-        .count();
-    let pass_rate = passed as f64 / n as f64;
-    if pass_rate > policy.disqualify.max_pass_rate {
+        .count() as u64;
+    let confidence = policy.disqualify.confidence();
+    let interval = wilson_interval(passes, n, confidence)?;
+    if interval.upper > policy.disqualify.max_pass_rate {
         return None;
     }
-    let mut evidence: Vec<String> = relevant.iter().map(|a| a.attempt_id.clone()).collect();
+    let mut judge_kinds = JudgeKindTally::default();
+    for a in &counted {
+        judge_kinds.count(a.judge.kind);
+    }
+    let point_estimate = passes as f64 / n as f64;
+    let mut evidence: Vec<String> = counted.iter().map(|a| a.attempt_id.clone()).collect();
     evidence.sort();
     evidence.dedup();
     // decision: id material is family, tier and the sorted attempt ids joined with `|`.
     let material = format!("{family}|{}|{}", tier.as_str(), evidence.join("|"));
-    let decided_at = relevant
+    let decided_at = counted
         .iter()
         .map(|a| a.recorded_at.as_str())
         .max()
@@ -149,12 +221,24 @@ pub fn assess_disqualification(
             reason: DisqualificationReason::FloorsNotMet,
             evidence,
             detail: format!(
-                "{passed} of {n} attempts passed the floors (pass rate {pass_rate:.4} <= max {})",
+                "{passes} of {n} held-out attempts passed the floors (pass rate {point_estimate:.4}, Wilson {} interval [{:.4}, {:.4}]; upper bound <= max {})",
+                f64::from(confidence),
+                interval.lower,
+                interval.upper,
                 policy.disqualify.max_pass_rate
             ),
             registry_as_of: registry_as_of.to_string(),
             decided_at,
             expires_at: None,
+            held_out: Some(HeldOutPassRate {
+                n,
+                passes,
+                point_estimate,
+                lower_bound: interval.lower,
+                upper_bound: interval.upper,
+                confidence,
+                judge_kinds,
+            }),
             record_sha256: String::new(),
         }
         .sealed(),
@@ -205,6 +289,7 @@ pub fn structural_disqualification(
             registry_as_of: registry.as_of.clone(),
             decided_at: task.created_at.clone(),
             expires_at: None,
+            held_out: None,
             record_sha256: String::new(),
         }
         .sealed(),
@@ -487,8 +572,14 @@ mod tests {
         assert!(close(ninety.lower, 0.045_962_453_880_603_97), "{ninety:?}");
         assert!(close(ninety.upper, 0.564_707_446_578_456_8), "{ninety:?}");
         let ninety_nine = wilson_interval(1, 5, Confidence::P99).unwrap();
-        assert!(close(ninety_nine.lower, 0.023_933_662_850_888_1), "{ninety_nine:?}");
-        assert!(close(ninety_nine.upper, 0.718_221_329_765_317_4), "{ninety_nine:?}");
+        assert!(
+            close(ninety_nine.lower, 0.023_933_662_850_888_1),
+            "{ninety_nine:?}"
+        );
+        assert!(
+            close(ninety_nine.upper, 0.718_221_329_765_317_4),
+            "{ninety_nine:?}"
+        );
         assert!(wilson_interval(0, 0, Confidence::P95).is_none());
         assert!(wilson_interval(6, 5, Confidence::P95).is_none());
     }
@@ -500,7 +591,10 @@ mod tests {
         let mut p = threshold_only();
         p.disqualify.max_pass_rate = 0.7;
         let d = assess(&a, &p).expect("upper bound 0.6245 <= 0.7");
-        let h = d.held_out.as_ref().expect("a floors_not_met record states its interval");
+        let h = d
+            .held_out
+            .as_ref()
+            .expect("a floors_not_met record states its interval");
         assert_eq!(h.n, 5);
         assert_eq!(h.passes, 1);
         assert!((h.point_estimate - 0.2).abs() < 1e-12);
@@ -528,8 +622,7 @@ mod tests {
         one_of_five[2] = passing(one_of_five[2].clone());
         assert!(assess(&one_of_five, &p).is_none());
         let mut at_bound = threshold_only();
-        at_bound.disqualify.max_pass_rate =
-            wilson_interval(0, 5, Confidence::P95).unwrap().upper;
+        at_bound.disqualify.max_pass_rate = wilson_interval(0, 5, Confidence::P95).unwrap().upper;
         assert!(assess(&failing(5), &at_bound).is_some());
         at_bound.disqualify.max_pass_rate -= 1e-6;
         assert!(assess(&failing(5), &at_bound).is_none());
@@ -589,13 +682,19 @@ mod tests {
         assert_eq!(d.reason, DisqualificationReason::FloorsNotMet);
         assert_eq!(serde_json::to_value(&d).unwrap(), v);
         let mut unversioned = v.clone();
-        unversioned.as_object_mut().unwrap().remove("schema_version");
+        unversioned
+            .as_object_mut()
+            .unwrap()
+            .remove("schema_version");
         let d: Disqualification = serde_json::from_value(unversioned).unwrap();
         assert_eq!(d.schema_version, "tier-drop.disqualification/1");
         let mut newer = v.clone();
         newer["schema_version"] = serde_json::json!("tier-drop.disqualification/3");
         let e = serde_json::from_value::<Disqualification>(newer).unwrap_err();
-        assert!(e.to_string().contains("tier-drop.disqualification/3"), "{e}");
+        assert!(
+            e.to_string().contains("tier-drop.disqualification/3"),
+            "{e}"
+        );
     }
 
     #[test]

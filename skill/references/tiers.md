@@ -49,7 +49,7 @@ What it is for: decision-shaped work. The tier accepts only the decision shapes 
 
 Indicative models as of 2026-10-19: Jev, Laya and similar decision models.
 
-What disqualifies it: attempts on the family that fail the floors, for example a classifier whose `accuracy` on held-out items stays below the floor once every candidate has been tried and the pass rate is at or below `policy.disqualify.max_pass_rate` over at least `policy.disqualify.min_attempts` attempts.
+What disqualifies it: attempts on the family that fail the floors, for example a classifier whose `accuracy` on held-out items stays below the floor once every candidate has been tried on held-out items and, over at least `policy.disqualify.min_attempts` held-out attempts, the upper bound of the pass rate's Wilson interval is at or below `policy.disqualify.max_pass_rate` (`references/eval-harness.md`).
 
 Structural skip: `shape_mismatch` for any task whose `shape` is not a decision shape. A `generate`, `extract` or `summarise` task never starts at tier 1; `tier-drop plan` reports the skip with its detail, and no attempts are needed.
 

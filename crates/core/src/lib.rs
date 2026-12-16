@@ -53,17 +53,23 @@ pub use attempt::{
 pub use candidate::{Candidate, ModelRef};
 pub use canonical::{canonical_json, record_sha256, sha256_hex};
 pub use decision::ROUTING_DECISION_SCHEMA_VERSION;
-pub use decision::{decide, RankEntry, RoutingDecision, Score, TierRecord, TierStatus, Winner};
+pub use decision::{
+    decide, RankEntry, RoutingDecision, Score, TierRecord, TierStatus, UnmeasuredEntry, Winner,
+};
 pub use disqualification::DISQUALIFICATION_SCHEMA_VERSION;
 pub use disqualification::{
-    assess_disqualification, structural_disqualification, Disqualification, DisqualificationReason,
+    assess_disqualification, structural_disqualification, wilson_interval, Disqualification,
+    DisqualificationReason, HeldOutPassRate, JudgeKindTally, WilsonInterval,
 };
 pub use eval::{
     split_holdout, summarise_eval, EvalItem, EvalRun, EvalSplit, Oracle, Split, SplitItem,
 };
 pub use eval::{EVAL_RUN_SCHEMA_VERSION, EVAL_SPLIT_SCHEMA_VERSION};
 pub use plan::{ladder, plan_next, Plan, SkipReason, SkippedTier};
-pub use policy::{CascadePolicy, DisqualifyPolicy, HoldoutPolicy, PanelPolicy, Policy};
+pub use policy::{
+    CascadePolicy, Confidence, DisqualifyPolicy, HoldoutPolicy, PanelPolicy, Policy,
+    ThresholdBasis, ThresholdSource,
+};
 pub use qos::{qos_gate, ExclusionReason, QosExclusion, QosGateResult};
 pub use registry::{
     validate_registry, Cost, Deployment, EmbeddingModel, Issue, Locality, Model, QosObserved,
