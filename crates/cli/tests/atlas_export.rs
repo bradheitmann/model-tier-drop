@@ -872,3 +872,47 @@ fn atlas_terra_route_resolves() {
     );
     assert_eq!(facts.stale, record_stale(&value, TERRA_ROUTE));
 }
+
+const REGISTRY_EXAMPLE: &str = include_str!("../../../registry/registry.example.json");
+const EXAMPLE_ATLAS_REFS: [(&str, &str); 3] = [
+    ("deepseek-4.1-flash", "deepseek-v4.1-flash"),
+    ("qwen-3.8-27b", "qwen3.8-27b"),
+    ("glm-5.3-flash", "glm-5.3-flash"),
+];
+
+#[test]
+fn registry_example_atlas_refs_name_cards_at_the_pinned_export() {
+    let example: Value = serde_json::from_str(REGISTRY_EXAMPLE).expect("the example is JSON");
+    let export = pinned();
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for model in example["models"]
+        .as_array()
+        .expect("the example has models")
+    {
+        let Some(reference) = model.get("atlas_ref") else {
+            continue;
+        };
+        let id = model["id"].as_str().expect("a model id").to_string();
+        let reference = reference.as_str().expect("atlas_ref is text");
+        let rest = reference
+            .strip_prefix("model-atlas:")
+            .unwrap_or_else(|| panic!("{id}: `{reference}` lacks the model-atlas: prefix"));
+        let (card, version) = rest
+            .split_once('@')
+            .unwrap_or_else(|| panic!("{id}: `{reference}` lacks @"));
+        assert_eq!(
+            version, PINNED_VERSION,
+            "{id}: atlas_ref cites an export other than the pin"
+        );
+        assert!(
+            CARD_IDS.contains(&card) && export.card(card).is_some(),
+            "{id}: the pinned export has no card `{card}`"
+        );
+        seen.push((id, card.to_string()));
+    }
+    let expected: Vec<(String, String)> = EXAMPLE_ATLAS_REFS
+        .iter()
+        .map(|(model, card)| (model.to_string(), card.to_string()))
+        .collect();
+    assert_eq!(seen, expected);
+}

@@ -30,7 +30,7 @@ The example lives at `registry/registry.example.json` in the repository. Its mod
 ## Deployment
 
 ```
-{ "id": "local-mini", "provider": "...", "locality": "local" | "remote", "qos": QosObserved | null }
+{ "id": "omlx-mini", "provider": "...", "locality": "local" | "remote", "qos": QosObserved | null }
 ```
 
 | Field | Meaning |
@@ -72,6 +72,7 @@ These are measurements over a stated window, not targets or vendor claims. Compu
 | `cost` | `input_usd_per_mtok`, `output_usd_per_mtok`. Used to order candidates. Never negative. |
 | `speed` | `output_tokens_per_second`, `median_latency_ms`; either may be null. |
 | `context_window` | Tokens. |
+| `atlas_ref` | Optional. The model-atlas card this model is, as `model-atlas:<card>@<export_version>`: `<card>` is a lower-case slug (`[a-z0-9][a-z0-9.-]*`) and `<export_version>` is `YYYY.MM.DD-N`, for example `model-atlas:qwen3.8-27b@2026.11.17-7`. Leave it out when no card is known; never guess one. Only a `tier-drop.registry/2` registry may carry it (a `/1` registry that does is refused with `atlas_ref_requires_registry_v2`), and any other value is refused with `atlas_ref_malformed`. |
 | `notes` | Free text, for example "placeholder cost". |
 
 ## EmbeddingModel

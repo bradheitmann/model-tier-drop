@@ -645,10 +645,9 @@ mod tests {
     #[test]
     fn plan_skips_tier_with_no_qos_qualified_candidates() {
         let mut r = Registry::example();
-        // both tier-1 models run on local-mini; make its observed p95 too slow for the task
         r.deployments
             .iter_mut()
-            .find(|d| d.id == "local-mini")
+            .find(|d| d.id == "omlx-mini")
             .unwrap()
             .qos
             .as_mut()
@@ -661,8 +660,8 @@ mod tests {
         assert_eq!(skipped[0].tier, Tier::SystemOne);
         assert_eq!(skipped[0].reason, SkipReason::NoQosQualifiedCandidates);
         assert!(skipped[0].detail.contains("p95_latency"));
-        assert!(skipped[0].detail.contains("jev on local-mini"));
-        assert!(skipped[0].detail.contains("laya on local-mini"));
+        assert!(skipped[0].detail.contains("jev on omlx-mini"));
+        assert!(skipped[0].detail.contains("laya on omlx-mini"));
     }
 
     #[test]
