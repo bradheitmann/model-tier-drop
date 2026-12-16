@@ -11803,6 +11803,21 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-23.C11",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -12306,6 +12321,21 @@
             "args": [
               "detect",
               "--redact"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-24.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
             ],
             "cwd": ".",
             "env": {},
@@ -12945,6 +12975,21 @@
             "env": {},
             "expected_exit": 0,
             "timeout_seconds": 1800,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-25.C13",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
           }
@@ -15782,6 +15827,21 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-31.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -16032,6 +16092,21 @@
             "timeout_seconds": 3600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-32.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -16270,6 +16345,21 @@
             "timeout_seconds": 3600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-33.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -16503,6 +16593,21 @@
             "env": {},
             "expected_exit": 0,
             "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-34.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
           }
@@ -16744,6 +16849,21 @@
             "env": {},
             "expected_exit": 0,
             "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-35.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
           }
