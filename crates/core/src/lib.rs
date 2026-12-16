@@ -28,6 +28,7 @@ pub mod canonical;
 pub mod decision;
 pub mod disqualification;
 pub mod eval;
+pub mod execution_tier;
 pub mod money;
 pub mod plan;
 pub mod policy;
@@ -66,6 +67,7 @@ pub use eval::{
     split_holdout, summarise_eval, EvalItem, EvalRun, EvalSplit, Oracle, Split, SplitItem,
 };
 pub use eval::{EVAL_RUN_SCHEMA_VERSION, EVAL_SPLIT_SCHEMA_VERSION};
+pub use execution_tier::{ExecutionTier, ModelKind};
 pub use money::micro_usd_from_usd;
 pub use plan::{ladder, plan_next, Plan, SkipReason, SkippedTier};
 pub use policy::{

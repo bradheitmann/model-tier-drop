@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::execution_tier::{ExecutionTier, ModelKind};
 use crate::money::micro_usd_from_usd;
 use crate::task::{Task, TaskShape};
 use crate::tier::Tier;
@@ -169,11 +170,28 @@ pub struct Model {
     pub lineage: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atlas_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution_tier: Option<ExecutionTier>,
+    #[serde(default, skip_serializing_if = "ModelKind::is_model")]
+    pub kind: ModelKind,
     /// Free text.
     pub notes: String,
 }
 
 impl Model {
+    pub fn effective_execution_tier(&self) -> ExecutionTier {
+        self.execution_tier
+            .unwrap_or_else(|| ExecutionTier::default_for(self.tier))
+    }
+
+    pub fn is_frontier_elite(&self) -> bool {
+        self.effective_execution_tier() == ExecutionTier::FrontierElite
+    }
+
+    pub fn is_deterministic_tool(&self) -> bool {
+        self.kind == ModelKind::DeterministicTool
+    }
+
     pub fn cost_key(&self) -> Option<u64> {
         self.cost.as_ref().map(Cost::key)
     }
@@ -217,11 +235,9 @@ pub struct EmbeddingModel {
     pub notes: String,
 }
 
-/// The registry (`tier-drop.registry/1` or `tier-drop.registry/2`; `/2` when any model carries `lineage`).
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
-    /// `tier-drop.registry/2` when any model carries `lineage`, else `tier-drop.registry/1` or `/2`.
     pub schema_version: String,
     /// YYYY-MM-DD date the model names and values were current; binds disqualifications.
     pub as_of: String,
@@ -308,8 +324,10 @@ impl Registry {
 
 const REGISTRY_V1: &str = "tier-drop.registry/1";
 const REGISTRY_V2: &str = "tier-drop.registry/2";
+const REGISTRY_V3: &str = "tier-drop.registry/3";
 /// Registry versions this build accepts, oldest first.
-const ACCEPTED_REGISTRY_VERSIONS: [&str; 2] = [REGISTRY_V1, REGISTRY_V2];
+const ACCEPTED_REGISTRY_VERSIONS: [&str; 3] = [REGISTRY_V1, REGISTRY_V2, REGISTRY_V3];
+const EXECUTION_FIELD_VERSIONS: [&str; 1] = [REGISTRY_V3];
 
 fn issue(code: &str, message: String) -> Issue {
     Issue {
@@ -386,6 +404,28 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
             format!("a {REGISTRY_V1} registry cannot carry `atlas_ref`; label it {REGISTRY_V2}"),
         ));
     }
+    let before_v3 =
+        registry.schema_version == REGISTRY_V1 || registry.schema_version == REGISTRY_V2;
+    if before_v3 && registry.models.iter().any(|m| m.execution_tier.is_some()) {
+        issues.push(issue(
+            "execution_tier_requires_registry_v3",
+            format!(
+                "a {} registry cannot carry `execution_tier`; it is accepted only in {}",
+                registry.schema_version,
+                EXECUTION_FIELD_VERSIONS.join(", ")
+            ),
+        ));
+    }
+    if before_v3 && registry.models.iter().any(Model::is_deterministic_tool) {
+        issues.push(issue(
+            "kind_requires_registry_v3",
+            format!(
+                "a {} registry cannot carry `kind`; it is accepted only in {}",
+                registry.schema_version,
+                EXECUTION_FIELD_VERSIONS.join(", ")
+            ),
+        ));
+    }
     if !is_date(&registry.as_of) {
         issues.push(issue(
             "invalid_as_of",
@@ -432,6 +472,7 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
         // decision: an empty `shapes` means any shape, which includes non-decision shapes,
         // so a tier-1 model must list its decision shapes explicitly.
         if m.tier == Tier::SystemOne
+            && !m.is_deterministic_tool()
             && (m.shapes.is_empty() || m.shapes.iter().any(|s| !s.is_decision()))
         {
             issues.push(issue(
@@ -441,6 +482,54 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
                     m.id
                 ),
             ));
+        }
+        if let Some(value) = m.execution_tier {
+            if !ExecutionTier::allowed_for(m.tier).contains(&value) {
+                let allowed: Vec<&str> = ExecutionTier::allowed_for(m.tier)
+                    .iter()
+                    .map(|e| e.as_str())
+                    .collect();
+                issues.push(issue(
+                    "execution_tier_incompatible",
+                    format!(
+                        "model `{}` is tier {} and cannot have execution_tier `{}`; allowed: {}",
+                        m.id,
+                        m.tier.as_str(),
+                        value.as_str(),
+                        allowed.join(", ")
+                    ),
+                ));
+            }
+        }
+        if m.is_deterministic_tool() {
+            if m.tier != Tier::SystemOne {
+                issues.push(issue(
+                    "deterministic_tool_outside_system_one",
+                    format!(
+                        "deterministic tool `{}` is tier {}; a tool is a system_one entry",
+                        m.id,
+                        m.tier.as_str()
+                    ),
+                ));
+            }
+            if m.shapes.is_empty() {
+                issues.push(issue(
+                    "deterministic_tool_without_shapes",
+                    format!(
+                        "deterministic tool `{}` lists no shapes; an empty list means any shape and a tool must name the shapes it serves",
+                        m.id
+                    ),
+                ));
+            }
+            if !m.reasoning_levels.is_empty() && m.reasoning_levels != ["none"] {
+                issues.push(issue(
+                    "deterministic_tool_reasoning_levels",
+                    format!(
+                        "deterministic tool `{}` lists reasoning levels {:?}; a tool lists exactly [\"none\"]",
+                        m.id, m.reasoning_levels
+                    ),
+                ));
+            }
         }
         if matches!(m.tier, Tier::Specialised | Tier::Tailored) && m.families.is_empty() {
             issues.push(issue(
@@ -547,12 +636,13 @@ mod tests {
 
     #[test]
     fn registry_unknown_version_lists_accepted() {
-        let r = without_lineage("tier-drop.registry/3");
+        let r = without_lineage("tier-drop.registry/4");
         let issues = validate_registry(&r);
         assert_eq!(codes(&r), vec!["unsupported_schema_version".to_string()]);
         let message = &issues[0].message;
         assert!(message.contains("tier-drop.registry/1"), "{message}");
         assert!(message.contains("tier-drop.registry/2"), "{message}");
+        assert!(message.contains("tier-drop.registry/3"), "{message}");
     }
 
     #[test]
