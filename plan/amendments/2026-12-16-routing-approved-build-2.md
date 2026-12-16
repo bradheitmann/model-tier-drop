@@ -79,6 +79,10 @@ Depends on: S-25 merged, and `mister-clean.decision-evidence/1` landed in mister
 - A `system_one` model is qualified for a decision family only when its aggregate's `wilson_95` lower bound is at or above `S1_MIN_ACCURACY_LOWER_GUESS` and its `coverage` is at or above `S1_MIN_COVERAGE_GUESS` (both policy fields, named guesses until measured). `option_scoring` aggregates are reported beside the route and never qualify. `brier`, `log_loss` and `ece` are cited, never thresholded.
 - Tests: `option_scoring_never_qualifies`, `low_coverage_never_qualifies` (high `wilson_95`, coverage below the floor), `training_split_never_counts`, `simulated_never_counts`, `newer_decision_evidence_version_is_refused`.
 
+## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify
+
+For each of S-32, S-33, S-34 and S-35, its verify slice (V-32, V-33, V-34, V-35) is run by QA from a different family, model and reasoning level from the author. It reruns every check of the slice on the frozen tip and applies every fail-without mutant of the slice's DONE list, which is written before dispatch. Each mutant turns its named test red. V-32 also recomputes one stale route by hand, from its `last_verified`, its `freshness_days` and the injected `now`. V-35 also recomputes one aggregate's qualification by hand from its `wilson_95` and `coverage`.
+
 ## Order of dispatch
 
 S-24 and S-31 in parallel (disjoint write prefixes); then S-36 (the model-atlas re-pin to 2026.12.16-2, requested after local-1 and local-2 landed together), S-25, S-35 (decision-evidence/1 landed at mister-clean c79bc68), S-32, S-26 in order; S-34 after S-25; S-33 when model-atlas's `data_class` export is pinned (placed last in the PlanGraph until then); S-27 when the outrider packet schema is agreed; S-28 only on the owner's explicit approval after a confirmed frontier deadlock; S-29 after the owner answers the proposal's open question 10 and its five pre-dispatch checks pass. At most two DEV seats at once; QA one at a time.
