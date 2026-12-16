@@ -78,6 +78,21 @@ pub fn record_sha256(value: &Value) -> String {
     }
 }
 
+pub(crate) fn accepted_schema_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+    accepted: &[&str],
+) -> Result<String, D::Error> {
+    let version = <String as serde::Deserialize>::deserialize(deserializer)?;
+    if accepted.contains(&version.as_str()) {
+        Ok(version)
+    } else {
+        Err(serde::de::Error::custom(format!(
+            "schema_version `{version}` is not accepted; this build reads {}; a newer version needs a newer tier-drop",
+            accepted.join(" and ")
+        )))
+    }
+}
+
 /// `record_sha256` of any serialisable record.
 pub(crate) fn seal<T: Serialize>(record: &T) -> String {
     // decision: the record types here contain only strings, numbers, bools, maps with

@@ -20,8 +20,8 @@ use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
     adjacent, assess_disqualification, check_floors, dataset_filter, decide, plan_next, qos_gate,
     schemas, sha256_hex, split_holdout, validate_attempt, validate_registry, validate_task,
-    Attempt, Candidate, Disqualification, DisqualificationReason, EvalItem, Floor, Issue, ModelRef,
-    Policy, Purpose, Registry, Task, Tier, DISQUALIFICATION_SCHEMA_VERSION,
+    Attempt, Candidate, Disqualification, DisqualificationReason, EvalItem, EvalSplit, Floor,
+    Issue, ModelRef, Policy, Purpose, Registry, Task, Tier, DISQUALIFICATION_SCHEMA_VERSION,
 };
 
 use crate::ledger::{Kind, Ledger};
@@ -544,15 +544,23 @@ fn cmd_attempt_record(
         .into_iter()
         .filter(|a| a.family == attempt.family && a.tier == attempt.tier)
         .collect();
-    let assessed = assess_disqualification(
-        &attempt.family,
-        attempt.tier,
-        &tier_attempts,
-        &task,
-        &registry,
-        &registry.as_of,
-        &policy,
-    );
+    let split = ledger
+        .read::<EvalSplit>(Kind::EvalSplits)?
+        .into_iter()
+        .rev()
+        .find(|s| s.covers_family(&attempt.family));
+    let assessed = split.and_then(|split| {
+        assess_disqualification(
+            &attempt.family,
+            attempt.tier,
+            &tier_attempts,
+            &split,
+            &task,
+            &registry,
+            &registry.as_of,
+            &policy,
+        )
+    });
     let disqualification = match assessed {
         Some(d)
             if !ledger.contains(
@@ -642,6 +650,7 @@ fn cmd_disqualify(
         registry_as_of: registry.as_of.clone(),
         decided_at: clock::now_rfc3339(),
         expires_at: input.expires_at,
+        held_out: None,
         record_sha256: String::new(),
     };
     // decision: operator records are always appended, even when the id repeats (for example a

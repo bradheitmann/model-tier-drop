@@ -8,7 +8,7 @@ Print its JSON Schema with `tier-drop schemas routing_decision`.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | Record format version. Every ledger record carries one. |
+| `schema_version` | string | Record format version. Every ledger record carries one. This page describes `tier-drop.routing_decision/2`; `/1` records, which have no `unmeasured`, still read and are never rewritten. |
 | `decision_id` | string | `rd-` followed by the first 16 hex characters of SHA-256 over the `task_id` and the sorted ids of the attempts considered. The same inputs always give the same id. |
 | `task_id` | string | The task this decision routes. Matches a line in `tasks.jsonl`. |
 | `family` | string | The task's activity. Disqualifications are matched on it. |
@@ -16,6 +16,7 @@ Print its JSON Schema with `tier-drop schemas routing_decision`.
 | `tiers` | array | One entry per ladder tier, in ladder order (below). |
 | `winner` | object or null | The chosen candidate and its evidence (below). Null when no tier has a qualified attempt. |
 | `ranking` | array | Every qualified attempt across all tiers, lowest ladder tier first (below). |
+| `unmeasured` | array | Answered attempts that clear every floor they report but lack a floor metric (below). Omitted when empty. |
 | `review` | `"strict"` or `{ "sampled": { "class", "decision_ref" } }` | The task's review profile, copied from the task. |
 | `policy_sha256` | string | SHA-256 of the canonical policy used, so the decision can be reproduced. |
 | `decided_at` | RFC 3339 UTC timestamp | The latest `recorded_at` among the attempts considered, or the task's `created_at` when there are none. The engine reads no clock. |
@@ -48,7 +49,7 @@ Tiers above the selected one normally show `skipped` with `not_tried`. That is e
 | `candidate` | The `Candidate` that won: `single`, `panel`, `cascade` or `draft` (see `references/composition.md`). |
 | `attempt_id` | The attempt whose output is the task's result. |
 | `floor_result` | The `FloorResult` of that attempt: `attempt_id`, `passed` (always true for a winner), `failures` (empty for a winner). |
-| `score.quality` | Mean of the attempt's metrics named in `policy.required_floors`. |
+| `score.quality` | Mean of the attempt's metrics named in `policy.required_floors`; a winner reports every one of them. |
 | `score.cost_usd` | The attempt's cost per task. |
 | `score.latency_ms` | The attempt's latency. |
 
@@ -62,11 +63,17 @@ Each entry has `candidate`, `attempt_id`, `quality`, `cost_usd`, `latency_ms`. O
 
 The winner is the first entry of the lowest ladder tier that has a qualified attempt and is not disqualified. A cheaper higher-tier attempt never beats a qualified lower-tier one, and an attempt below a floor is never ranked at all.
 
+### `unmeasured[]`
+
+Each entry has `candidate`, `attempt_id`, `missing_metrics`, `cost_usd`, `latency_ms`. An answered attempt that reports no value below a floor but lacks one or more floor metrics is unmeasured, a state of its own: it is not scored, so it has no `quality`, and a missing metric never counts as 0. Unmeasured entries rank after every entry of `ranking`, lowest ladder tier first, then cheapest, then fastest, and never supply the winner. `missing_metrics` names the floor metrics the attempt did not report. An attempt that reports a value below a floor is a failure, not unmeasured, and appears in neither list.
+
 ## Related records the decision points to
 
 `Attempt` (in `attempts.jsonl`): `schema_version`, `attempt_id`, `task_id`, `family`, `tier`, `candidate`, `outcome`, `metrics`, `judge` (`kind`, `ref`), `cost_usd`, `latency_ms`, `tokens` (`input`, `output`), `input_sha256`, `output_sha256`, `rights`, `eval_item_id`, `recorded_at`, `record_sha256`.
 
-`Disqualification` (in `disqualifications.jsonl`): `schema_version`, `disqualification_id`, `family`, `tier`, `reason` (`floors_not_met` from `attempt record`; any of `shape_mismatch`, `no_provisioned_candidates`, `no_qos_qualified_candidates`, `rights_forbid_remote`, `floors_not_met`, `operator` from `tier-drop disqualify`), `evidence` (attempt ids, or eval run ids for a `tier-drop disqualify` record), `detail`, `registry_as_of`, `decided_at`, `expires_at`, `record_sha256`.
+`Disqualification` (in `disqualifications.jsonl`): `schema_version`, `disqualification_id`, `family`, `tier`, `reason` (`floors_not_met` from `attempt record`; any of `shape_mismatch`, `no_provisioned_candidates`, `no_qos_qualified_candidates`, `rights_forbid_remote`, `floors_not_met`, `operator` from `tier-drop disqualify`), `evidence` (attempt ids, or eval run ids for a `tier-drop disqualify` record), `detail`, `registry_as_of`, `decided_at`, `expires_at`, `held_out`, `record_sha256`.
+
+`held_out` appears on `floors_not_met` records written as `tier-drop.disqualification/2`: `n`, `passes`, `point_estimate`, `lower_bound`, `upper_bound` (the Wilson score interval), `confidence`, and `judge_kinds` (`deterministic`, `model`, `human` counts of the counted attempts). Only attempts on held-out eval items are counted (`references/eval-harness.md`). `/1` records have no `held_out`; they still read and are never rewritten.
 
 `record_sha256` may be omitted on input; `tier-drop` fills it before writing.
 

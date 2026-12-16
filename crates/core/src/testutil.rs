@@ -117,3 +117,28 @@ pub fn attempt(
         record_sha256: String::new(),
     }
 }
+
+pub fn split_for(family: &str, holdout: &[&str], train: &[&str]) -> crate::eval::EvalSplit {
+    let mut items: Vec<crate::eval::SplitItem> = holdout
+        .iter()
+        .map(|id| crate::eval::SplitItem {
+            item_id: (*id).into(),
+            split: crate::eval::Split::Holdout,
+        })
+        .chain(train.iter().map(|id| crate::eval::SplitItem {
+            item_id: (*id).into(),
+            split: crate::eval::Split::Train,
+        }))
+        .collect();
+    items.sort_by(|a, b| a.item_id.cmp(&b.item_id));
+    crate::eval::EvalSplit {
+        schema_version: crate::eval::EVAL_SPLIT_SCHEMA_VERSION.to_string(),
+        family: family.into(),
+        seed: 20261019,
+        fraction: 0.2,
+        holdout_source_families: vec!["held".into()],
+        train_source_families: vec!["train".into()],
+        items,
+        record_sha256: String::new(),
+    }
+}

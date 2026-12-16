@@ -430,6 +430,7 @@ mod tests {
             registry_as_of: as_of.into(),
             decided_at: "2026-10-19T09:00:00Z".into(),
             expires_at: None,
+            held_out: None,
             record_sha256: String::new(),
         }
     }

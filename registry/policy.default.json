@@ -1,10 +1,19 @@
 {
-  "schema_version": "tier-drop.policy/1",
+  "schema_version": "tier-drop.policy/2",
   "tailored_first": true,
   "required_floors": ["quality", "accuracy", "completeness"],
   "quality_band": 0.02,
   "cost_band": 0.10,
-  "disqualify": { "min_attempts": 5, "max_pass_rate": 0.5, "require_full_coverage": true },
+  "disqualify": {
+    "min_attempts": 5,
+    "max_pass_rate": 0.5,
+    "require_full_coverage": true,
+    "confidence": 0.95,
+    "threshold_basis": {
+      "kind": "guess",
+      "source": "plan/amendments/2026-12-15-trustworthy-disqualification.md; no measured source exists (consumer feedback 2026-11-11)"
+    }
+  },
   "panel": { "max_members": 3 },
   "cascade": { "audit_sample_rate": 0.1 },
   "allow_unmeasured_qos": false,

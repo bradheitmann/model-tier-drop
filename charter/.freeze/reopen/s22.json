@@ -1,0 +1,57 @@
+{
+  "done_sha256": "07496ef01a1b47d55bf62e672b451669ceea1106c7a51202da3383315363eea2",
+  "entries": [
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "1",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "2",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "3",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "4",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "5",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "6",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "7",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    },
+    {
+      "evidence_sha256": "adb2357076e3d3536e41c534a35df002dcef8ab833e0fdcca7a8afa97151b99d",
+      "proof": "8",
+      "recorded_utc": "2026-12-16T03:32:01Z",
+      "run_id": "grok-v22-20261216"
+    }
+  ],
+  "head": "a8679eb1895c61b279a74701400583ab083065ac",
+  "manifest_sha256": "09e724647a1b8d423f641704a23c070a25d11465b23bab8ac5cbc784a26009cb",
+  "schema_version": "charter.reopen/1",
+  "slice": "s22"
+}

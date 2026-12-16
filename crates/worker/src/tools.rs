@@ -9,7 +9,8 @@ use serde_json::{json, Map, Value};
 // The alias only keeps a local editor hook from misreading the name; it is the core function.
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
-    Attempt, Candidate, Disqualification, EvalItem, Floor, ModelRef, Policy, Registry, Task, Tier,
+    Attempt, Candidate, Disqualification, EvalItem, EvalSplit, Floor, ModelRef, Policy, Registry,
+    Task, Tier,
 };
 
 use crate::assets;
@@ -172,16 +173,17 @@ pub fn list() -> Value {
         tool(
             "assess_disqualification",
             "Assess disqualification",
-            "Whether the recorded attempts disqualify a tier for a task family under the policy. Returns { disqualification } (null when the evidence does not meet the threshold or coverage). registry_as_of is the registry's as_of.",
+            "Whether the recorded attempts on the family's held-out eval items disqualify a tier under the policy: only attempts whose eval_item_id the split holds out count, and the tier is disqualified when the Wilson upper bound of their pass rate is at or below max_pass_rate. Returns { disqualification } (null when the evidence does not meet the threshold or coverage). registry_as_of is the registry's as_of.",
             input_schema(
                 json!({
                     "family": { "type": "string", "description": "The task family." },
                     "tier": { "type": "string", "enum": TIERS, "description": "The tier under assessment." },
                     "task": task, "registry": registry,
                     "attempts": records("attempt", "Attempts in the family"),
+                    "split": record("eval_split", "The family's EvalSplit; only attempts on its held-out items count"),
                     "policy": policy_prop(),
                 }),
-                &["family", "tier", "task", "registry", "attempts"],
+                &["family", "tier", "task", "registry", "attempts", "split"],
             ),
         ),
         tool(
@@ -338,6 +340,7 @@ struct AssessArgs {
     task: Task,
     registry: Registry,
     attempts: Vec<Attempt>,
+    split: EvalSplit,
     policy: Option<Policy>,
 }
 
@@ -458,6 +461,7 @@ pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
                 &a.family,
                 a.tier,
                 &a.attempts,
+                &a.split,
                 &a.task,
                 &a.registry,
                 &a.registry.as_of,
@@ -686,7 +690,7 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(d["winner"], Value::Null);
-        assert_eq!(d["schema_version"], "tier-drop.routing_decision/1");
+        assert_eq!(d["schema_version"], "tier-drop.routing_decision/2");
     }
 
     #[test]
@@ -730,7 +734,7 @@ pub(crate) mod tests {
         assert_eq!(f["passed"], true);
         let d = call(
             "assess_disqualification",
-            json!({ "family": "ticket.priority", "tier": "system_one", "task": task, "registry": example(), "attempts": [early_attempt()] }),
+            json!({ "family": "ticket.priority", "tier": "system_one", "task": task, "registry": example(), "attempts": [early_attempt()], "split": split_of(&[], &["i-1"]) }),
         )
         .unwrap();
         assert_eq!(d["disqualification"], Value::Null);
@@ -748,5 +752,74 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(r["n"], 1);
+    }
+
+    fn split_of(holdout: &[&str], train: &[&str]) -> Value {
+        let mut items: Vec<Value> = holdout
+            .iter()
+            .map(|id| json!({ "item_id": id, "split": "holdout" }))
+            .chain(
+                train
+                    .iter()
+                    .map(|id| json!({ "item_id": id, "split": "train" })),
+            )
+            .collect();
+        items.sort_by(|a, b| a["item_id"].as_str().cmp(&b["item_id"].as_str()));
+        json!({
+            "family": "ticket.priority", "seed": 1, "fraction": 0.2,
+            "holdout_source_families": ["held"], "train_source_families": ["train"],
+            "items": items
+        })
+    }
+
+    fn failing_on(items: &[&str]) -> Vec<Value> {
+        items
+            .iter()
+            .enumerate()
+            .map(|(i, item)| {
+                let mut a = early_attempt();
+                a["attempt_id"] = json!(format!("a-{i}"));
+                a["recorded_at"] = json!(format!("2026-10-19T11:0{i}:00Z"));
+                a["metrics"] = json!({ "quality": 0.1, "accuracy": 0.1, "completeness": 0.1 });
+                a["eval_item_id"] = json!(item);
+                a
+            })
+            .collect()
+    }
+
+    #[test]
+    fn assess_disqualification_takes_the_split_and_counts_held_out_items_only() {
+        let mut policy: Value = serde_json::from_str(assets::POLICY_DEFAULT_JSON).unwrap();
+        policy["disqualify"]["require_full_coverage"] = json!(false);
+        let items = ["i-0", "i-1", "i-2", "i-3", "i-4"];
+        let args = |split: Value| {
+            json!({ "family": "ticket.priority", "tier": "system_one", "task": classify_task(),
+                    "registry": example(), "attempts": failing_on(&items), "policy": policy, "split": split })
+        };
+        let held = call("assess_disqualification", args(split_of(&items, &[]))).unwrap();
+        let d = &held["disqualification"];
+        assert_eq!(d["reason"], "floors_not_met", "{held}");
+        assert_eq!(d["schema_version"], "tier-drop.disqualification/2");
+        assert_eq!(d["held_out"]["n"], 5);
+        assert_eq!(d["held_out"]["passes"], 0);
+        assert_eq!(d["held_out"]["judge_kinds"]["deterministic"], 5);
+        let train = call("assess_disqualification", args(split_of(&[], &items))).unwrap();
+        assert_eq!(train["disqualification"], Value::Null);
+        let mut no_split = args(split_of(&items, &[]));
+        no_split.as_object_mut().unwrap().remove("split");
+        let e = call("assess_disqualification", no_split).unwrap_err();
+        assert_eq!(e.code, "invalid_arguments");
+        let listed = list();
+        let tool = listed
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == "assess_disqualification")
+            .unwrap();
+        assert!(tool["inputSchema"]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("split")));
+        assert_eq!(tool["inputSchema"]["properties"]["split"]["type"], "object");
     }
 }
