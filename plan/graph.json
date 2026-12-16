@@ -508,6 +508,17 @@
       "version": null,
       "origin_group": "delegated-plan",
       "read_status": "full"
+    },
+    {
+      "id": "SRC-main-merge-log",
+      "uri": "repo:git-log-first-parent-merges-main",
+      "content_sha256": "3b4d04acdb51ddab12ce3d3f8088fe44c2c5a34cbadc8c0bb3ac8385893e86aa",
+      "kind": "generated",
+      "published_date": "2026-12-16",
+      "accessed_date": "2026-12-16",
+      "version": null,
+      "origin_group": "delegated-plan",
+      "read_status": "full"
     }
   ],
   "nodes": [
@@ -7255,7 +7266,15 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-01: write scopes overlap at crates/cli/Cargo.toml, crates/cli/src/main.rs; this slice lands after S-01.",
+            "S-02: write scopes overlap at Cargo.lock; this slice lands after S-02.",
+            "S-03: write scopes overlap at Cargo.lock, crates/cli; this slice lands after S-03."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-12",
@@ -7274,8 +7293,7 @@
           "S-06",
           "S-07",
           "S-08",
-          "S-09",
-          "S-11"
+          "S-09"
         ],
         "verifies": null,
         "objective": "Map a pinned model-atlas.export/1 file into registry facts in crates/cli, as Known or Unknown facts with resolvable sources, leaving the core crate untouched.",
@@ -7698,7 +7716,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-12: write scopes overlap at crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures; this slice lands after S-12."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-13",
@@ -8072,7 +8096,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-20: write scopes overlap at crates/cli/tests; this slice lands after S-20."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-14",
@@ -8394,7 +8424,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-13: write scopes overlap at crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures; this slice lands after S-13."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-16",
@@ -8732,7 +8768,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-16: write scopes overlap at crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures; this slice lands after S-16."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-17",
@@ -9070,7 +9112,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-17: write scopes overlap at crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures; this slice lands after S-17."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-18",
@@ -9408,7 +9456,17 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-01: write scopes overlap at .github, README.md, crates/worker/src; this slice lands after S-01.",
+            "S-03: write scopes overlap at README.md; this slice lands after S-03.",
+            "S-05: write scopes overlap at crates/worker; this slice lands after S-05.",
+            "S-06: write scopes overlap at README.md, crates/worker/README.md; this slice lands after S-06.",
+            "S-09: write scopes overlap at .github, README.md; this slice lands after S-09."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-19",
@@ -9419,7 +9477,11 @@
           "R-35"
         ],
         "depends_on": [
-          "S-18"
+          "S-01",
+          "S-03",
+          "S-05",
+          "S-06",
+          "S-09"
         ],
         "verifies": null,
         "objective": "Pin the Worker build tool to worker-build@0.8.7 in CI and in the deploy build command, held by two tests.",
@@ -9586,6 +9648,21 @@
             "program": "shell.bash",
             "args": [
               "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-19.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
               "set -euo pipefail; charter check --strict"
             ],
             "cwd": ".",
@@ -9597,7 +9674,7 @@
           },
           {
             "kind": "command",
-            "id": "S-19.C9",
+            "id": "S-19.C10",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -9614,6 +9691,7 @@
         ],
         "risk_controls": [
           "Declared context: Amendment 2026-11-17; main's CI has been red since 2026-11-12, and S-11 cannot build. Normative design: plan/amendments/2026-11-17-worker-build-pin.md. Depends on nothing unmerged.",
+          "The CI conclusion is a command check (the form S-09 uses); the step worker build inside that run is read from the run, not asserted by the command.",
           "Write scope note: .github/workflows/ci.yml: the worker build step only.",
           "Write scope note: crates/worker/wrangler.jsonc: build.command only.",
           "Write scope note: crates/worker/src/: one test module, compiled only under cfg(test).",
@@ -9805,6 +9883,21 @@
             "program": "shell.bash",
             "args": [
               "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-19.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
               "set -euo pipefail; charter check --strict"
             ],
             "cwd": ".",
@@ -9816,7 +9909,7 @@
           },
           {
             "kind": "command",
-            "id": "V-19.C9",
+            "id": "V-19.C10",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -9858,7 +9951,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-18: write scopes overlap at crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures; this slice lands after S-18."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-20",
@@ -9869,7 +9968,7 @@
           "R-25"
         ],
         "depends_on": [
-          "S-19"
+          "S-18"
         ],
         "verifies": null,
         "objective": "Re-pin the model-atlas export to 2026.11.17-7, which adds the gpt-6.1-terra card.",
@@ -10196,7 +10295,15 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-20: write scopes overlap at crates/cli/tests; this slice lands after S-20.",
+            "S-14: write scopes overlap at crates/cli/tests, crates/core/src/registry.rs, crates/core/tests, registry/registry.example.json, skill/references/registry.md; this slice lands after S-14.",
+            "S-19: write scopes overlap at crates/worker/src; this slice lands after S-19."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-21",
@@ -10211,7 +10318,8 @@
           "S-20",
           "V-10",
           "V-14",
-          "S-14"
+          "S-14",
+          "S-19"
         ],
         "verifies": null,
         "objective": "Ship registry/2 with atlas_ref and llm-serve deployment ids.",
@@ -10371,7 +10479,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
             ],
             "cwd": ".",
             "env": {},
@@ -10383,6 +10491,36 @@
           {
             "kind": "command",
             "id": "S-21.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-21.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-21.C10",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -10399,11 +10537,9 @@
         ],
         "risk_controls": [
           "Declared context: Amendment 2026-12-15. Normative design: plan/amendments/2026-12-15-registry-v2-atlas-ref.md. Depends on: S-20 merged; V-10 and V-14 accepted (their branches merge in as step 1).",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: The paths s10 and s14 changed are also write prefixes, merged as accepted, not edited.",
           "Write scope note: crates/worker/src/: only if a Worker test needs the new field.",
-          "The core stays pure.",
-          "No comment line added in first-party code.",
-          "The CI run on the frozen head succeeds.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
           "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
@@ -10572,7 +10708,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
             ],
             "cwd": ".",
             "env": {},
@@ -10584,6 +10720,36 @@
           {
             "kind": "command",
             "id": "V-21.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-21.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-21.C10",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -10625,7 +10791,14 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-21: write scopes overlap at crates/cli/tests, crates/core/src, crates/core/tests, crates/worker/src, skill/references; this slice lands after S-21.",
+            "S-19: write scopes overlap at crates/worker/src; this slice lands after S-19."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-22",
@@ -10638,7 +10811,8 @@
           "R-15"
         ],
         "depends_on": [
-          "S-21"
+          "S-21",
+          "S-19"
         ],
         "verifies": null,
         "objective": "Count only held-out attempts toward a disqualification, decide on the upper Wilson bound at a policy confidence, and move the default policy to /2.",
@@ -10803,7 +10977,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
             ],
             "cwd": ".",
             "env": {},
@@ -10815,6 +10989,36 @@
           {
             "kind": "command",
             "id": "S-22.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-22.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-22.C10",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -10831,10 +11035,8 @@
         ],
         "risk_controls": [
           "Declared context: Requirement G1. Normative design: plan/amendments/2026-12-15-trustworthy-disqualification.md. Depends on: S-21 merged.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: skill/references/: the pages that state the threshold or the policy fields.",
-          "The core stays pure.",
-          "No comment line added in first-party code.",
-          "The CI run on the frozen head succeeds.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
           "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
@@ -11004,7 +11206,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
             ],
             "cwd": ".",
             "env": {},
@@ -11016,6 +11218,36 @@
           {
             "kind": "command",
             "id": "V-22.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-22.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-22.C10",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -11057,7 +11289,14 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-22: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests, crates/worker/src, registry, skill/references; this slice lands after S-22.",
+            "S-19: write scopes overlap at crates/worker/src; this slice lands after S-19."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-23",
@@ -11070,7 +11309,8 @@
           "R-16"
         ],
         "depends_on": [
-          "S-22"
+          "S-22",
+          "S-19"
         ],
         "verifies": null,
         "objective": "Carry money as integer micro-USD, with unpriced as null and never zero, and read every /1 record by conversion.",
@@ -11240,7 +11480,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
             ],
             "cwd": ".",
             "env": {},
@@ -11252,6 +11492,36 @@
           {
             "kind": "command",
             "id": "S-23.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-23.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-23.C10",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -11268,11 +11538,9 @@
         ],
         "risk_controls": [
           "Declared context: Normative design: plan/amendments/2026-12-15-money-micro-usd.md. Depends on: S-22 merged.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: skill/references/: the pages that state cost fields.",
           "Write scope note: adapters/dsh/src/: only if it writes cost.",
-          "The core stays pure.",
-          "No comment line added in first-party code.",
-          "The CI run on the frozen head succeeds.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
           "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
@@ -11441,7 +11709,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
             ],
             "cwd": ".",
             "env": {},
@@ -11453,6 +11721,36 @@
           {
             "kind": "command",
             "id": "V-23.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-23.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-23.C10",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -11504,7 +11802,15 @@
           "role": "supports"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-21: write scopes overlap at crates/core/src/registry.rs, crates/core/tests, skill/references/registry.md; this slice lands after S-21.",
+            "S-22: write scopes overlap at crates/core/src, crates/core/tests, skill/references; this slice lands after S-22.",
+            "S-23: write scopes overlap at crates/core/src, crates/core/tests, skill/references; this slice lands after S-23."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-24",
@@ -11537,7 +11843,7 @@
           "skill/references/registry.md"
         ],
         "steps": [
-          "Tests first: registry_v3_accepts_execution_tier_and_kind; execution_tier_on_v2_is_refused_naming_v3 and the same for kind; execution_tier_incompatible_is_refused_for_every_disallowed_pair (all 5 x 6 pairs against a table written out in the test, not read from the code); one test per tool issue; v2_registry_has_no_core_or_elite_model; frontier_elite_is_never_offered_by_plan_next_or_adjacent; frontier_elite_is_never_a_composition_helper; deterministic_tool_serves_a_code_task_in_system_one; decision_model_never_serves_a_non_decision_task_without_a_tool; registry_v4_is_refused_listing_accepted_versions. The fixture crates/core/tests/fixtures/registry-v3.json is the example registry at /3 with glm-5.3, mistral-4, kimi-k3 and qwen-3.8-max as core, opus-5.5 and gpt-6.1-sol as frontier, one frontier-elite entry and one deterministic_tool entry.",
+          "Tests first: registry_v3_accepts_execution_tier_and_kind; execution_tier_on_v2_is_refused_naming_v3 and the same for kind; execution_tier_incompatible_is_refused_for_every_disallowed_pair (all 5 x 6 pairs against a table written out in the test, not read from the code); one test per tool issue; v2_registry_has_no_core_or_elite_model; frontier_elite_is_never_offered_by_plan_next_or_adjacent (in the fixture the elite model is open-weight and has the lowest cost key, Cost::key in integer micro-USD per Mtok, of every frontier-tier model, so it would sort first in the single-candidate order; the elite fixture entry is family-compatible, QoS-qualified and priced; plan_next at frontier and adjacent's one_tier_up from cheap_generalist never list it); frontier_elite_is_never_a_composition_helper (the same fixture; helper selects by that cost key alone, as it does today, so the elite model is the one it would return without the exclusion; the test asserts that no panel judge, cascade auditor or draft finisher of a cheap_generalist plan is the elite model, and that each is the cheapest non-elite frontier-tier model); deterministic_tool_serves_a_code_task_in_system_one (the test adds a copy of jev with an empty shapes list; a code task starts at system_one with only the fixture's tool as candidate, and the copy is not offered); decision_model_never_serves_a_non_decision_task_without_a_tool (the same jev copy, no deterministic tool, a code task: system_one is shape_mismatch with today's detail string and the copy is not offered); registry_v4_is_refused_listing_accepted_versions. The fixture crates/core/tests/fixtures/registry-v3.json is the example registry at /3 with glm-5.3, mistral-4, kimi-k3 and qwen-3.8-max as core, opus-5.5 and gpt-6.1-sol as frontier, one frontier-elite entry and one deterministic_tool entry (names indicative, configuration not code).",
           "Implement: ExecutionTier (system-1, specialized-slm, flash, core, frontier, frontier-elite), ModelKind (model, deterministic_tool), Model.execution_tier and Model.kind accepted only in tier-drop.registry/3, ExecutionTier::allowed_for(Tier) as one exhaustive table, the issues execution_tier_requires_registry_v3, kind_requires_registry_v3, execution_tier_incompatible, deterministic_tool_outside_system_one, deterministic_tool_without_shapes and deterministic_tool_reasoning_levels, refusal of tier-drop.registry/4 listing /1, /2 and /3, the tool-only system_one filter in structural_skip, and the frontier-elite exclusion in fitting_models and helper.",
           "Document both fields once in skill/references/registry.md."
         ],
@@ -11663,7 +11969,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -11675,6 +11981,36 @@
           {
             "kind": "command",
             "id": "S-24.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-24.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-24.C9",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -11691,13 +12027,12 @@
         ],
         "risk_controls": [
           "Declared context: Requirement R-60 is provisional. Interim, not protected. Normative design: plan/amendments/2026-12-16-routing-agent-proposed.md, section S-24, with the corrections L1, L2 and S-23 in plan/amendments/2026-12-16-routing-approved-build-2.md. Depends on: S-21, S-22 and S-23 merged. The elite fixture entry is family-compatible, QoS-qualified and priced in integer micro-USD per Mtok with the lowest Cost::key of every frontier-tier model.",
+          "Not stated as a command in the contract text; the commands above carry them: the example registry and crates/worker are unchanged against the merge base, no line inside mod tests of plan.rs, adjacent.rs or decision.rs changes, and the existing plan_*, adjacent_* and decide_* tests pass under the workspace test.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: crates/core/src/execution_tier.rs is new.",
           "Write scope note: crates/core/src/plan.rs: structural_skip, fitting_models and helper only.",
           "Write scope note: crates/core/src/lib.rs: module registration and the schema list only.",
           "Write scope note: skill/references/registry.md: the two new fields.",
-          "No line inside mod tests of plan.rs, adjacent.rs or decision.rs changes, and every existing plan_*, adjacent_* and decide_* test passes.",
-          "git diff <base> -- registry/registry.example.json crates/worker is empty.",
-          "No comment line added in first-party code.",
           "The purity grep is line-oriented; the wasm build of tier-drop-core is the binding purity gate and the grep is the quick check (correction L2).",
           "Leaves out: new tier ids (only if the owner picks the alternative in open question 1); moving the example registry to /3; the Worker; shapes for voice, image or music tasks.",
           "No Python and no authored plain JavaScript files.",
@@ -11869,7 +12204,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -11881,6 +12216,36 @@
           {
             "kind": "command",
             "id": "V-24.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-24.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-24.C9",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -11932,7 +12297,15 @@
           "role": "supports"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-24: write scopes overlap at crates/core/src/lib.rs, crates/core/src/plan.rs, crates/core/tests; this slice lands after S-24.",
+            "S-22: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests, skill/references; this slice lands after S-22.",
+            "S-36: write scopes overlap at crates/cli/tests; this slice lands after S-36."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-25",
@@ -11949,7 +12322,7 @@
           "V-24",
           "S-24",
           "S-22",
-          "S-31"
+          "S-36"
         ],
         "verifies": null,
         "objective": "Add Stage 0, the tier-drop gate, and the route object with its ledger record, so no LLM tier is assigned without both pre-LLM proofs.",
@@ -12113,7 +12486,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -12125,6 +12498,51 @@
           {
             "kind": "command",
             "id": "S-25.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-25.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-25.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-25.C10",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -12141,6 +12559,9 @@
         ],
         "risk_controls": [
           "Declared context: Requirements R-61 and R-62 are provisional; amends R-16 (a seventh ledger file) and R-21 (schema names route and route_record). Interim, not protected. Normative design: plan/amendments/2026-12-16-routing-agent-proposed.md, section S-25, with the correction M1 and the Build 2 mapping in plan/amendments/2026-12-16-routing-approved-build-2.md (the added test flash_is_never_assigned_without_both_pre_llm_proofs). Depends on: V-24 accepted and S-24 merged; S-22 merged. Stage 0 reads decision-evidence/1 only in S-35, not here.",
+          "Declared context: epics E1 and E2; epic_id holds the first.",
+          "Not stated as a command: tier-drop schemas | jq 'keys | length' equals the count before the slice plus two (the count before is a measurement of the base); the README walkthrough still passes. Recorded here as prose.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: crates/core/src/route.rs is new.",
           "Write scope note: crates/core/src/plan.rs: extracting the per-tier status from plan_next's loop, behaviour unchanged.",
           "Write scope note: crates/core/src/lib.rs: module registration and schema names only.",
@@ -12148,10 +12569,6 @@
           "Write scope note: crates/cli/src/ledger.rs: one kind.",
           "Write scope note: skill/SKILL.md: one section.",
           "Write scope note: skill/references/routing-record.md: one section.",
-          "git diff <base> -- crates/core/src/decision.rs crates/core/src/adjacent.rs is empty.",
-          "tier-drop schemas | jq 'keys | length' equals the count before the slice plus two.",
-          "The README walkthrough still passes.",
-          "No comment line added in first-party code.",
           "Leaves out: Stage 1 (S-26); Stage 2 (S-27); frontier-elite (S-28); the Worker tool (parked); harness wiring; compositions for routed LLM tiers; linking an attempt to its route_id.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
@@ -12330,7 +12747,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -12342,6 +12759,51 @@
           {
             "kind": "command",
             "id": "V-25.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-25.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-25.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-25.C10",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -12383,7 +12845,14 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-25: write scopes overlap at crates/cli/src/main.rs, crates/cli/tests, crates/core/src/lib.rs, crates/core/src/route.rs, crates/core/tests; this slice lands after S-25.",
+            "S-32: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-32."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-26",
@@ -12548,7 +13017,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -12560,6 +13029,66 @@
           {
             "kind": "command",
             "id": "S-26.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-26.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-26.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-26.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-26.C11",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -12576,9 +13105,9 @@
         ],
         "risk_controls": [
           "Declared context: Requirement R-63 is provisional. Element 2. Depends on: V-25 accepted and S-25 merged.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: crates/core/src/lib.rs: schema name only.",
           "Write scope note: crates/cli/src/main.rs: the route flags only.",
-          "git diff <base> -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs is empty.",
           "Leaves out: running or training a probe (the harness runs it); computing static metrics (the harness reads the repository); calibrating the threshold.",
           "No rule reads the task's prompt text.",
           "No Python and no authored plain JavaScript files.",
@@ -12742,7 +13271,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -12754,6 +13283,66 @@
           {
             "kind": "command",
             "id": "V-26.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-26.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-26.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-26.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-26.C11",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -12795,7 +13384,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-26: write scopes overlap at crates/cli/src/main.rs, crates/cli/tests, crates/core/src/lib.rs, crates/core/src/route.rs, crates/core/tests; this slice lands after S-26."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-27",
@@ -12953,7 +13548,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -12965,6 +13560,66 @@
           {
             "kind": "command",
             "id": "S-27.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-27.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-27.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-27.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-27.C11",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -12981,6 +13636,7 @@
         ],
         "risk_controls": [
           "Declared context: Requirement R-64 is provisional. Element 3. Depends on: V-26 accepted and S-26 merged; and, before dispatch, the ScoutTelemetryPacket schema agreed by this repository's PM and the outrider PM and recorded, with its sha256, in an amendment here and in outrider's plan. The fields are exactly the nine of the scout prompt; no field is added here.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: crates/core/src/scout.rs is new.",
           "Write scope note: crates/core/src/lib.rs: schema name only.",
           "Write scope note: crates/cli/src/main.rs: the route flags only.",
@@ -13147,7 +13803,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -13159,6 +13815,66 @@
           {
             "kind": "command",
             "id": "V-27.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-27.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-27.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-27.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-27.C11",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -13200,7 +13916,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-27: write scopes overlap at crates/cli/tests, crates/core/src/route.rs, crates/core/tests; this slice lands after S-27."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-28",
@@ -13351,7 +14073,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -13363,6 +14085,66 @@
           {
             "kind": "command",
             "id": "S-28.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-28.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-28.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-28.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-28.C11",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -13379,6 +14161,7 @@
         ],
         "risk_controls": [
           "Declared context: Requirement R-65 is provisional. Element 3, its last clause. Depends on: V-27 accepted and S-27 merged. The approved amendment keeps S-28 gated on a confirmed frontier deadlock bound to a failed attempt on the same task AND explicit owner approval; it is not dispatched by that amendment. Its readers accept tier-drop.route_inputs/1 to /3 and tier-drop.route_record/1 to /4 (correction M3).",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Leaves out: detecting a deadlock (the harness); the approval itself; an elite spend limit.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
@@ -13536,7 +14319,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; charter check --strict"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -13548,6 +14331,66 @@
           {
             "kind": "command",
             "id": "V-28.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-28.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-28.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-28.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-28.C11",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -13589,7 +14432,14 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-28: write scopes overlap at crates/cli/tests, crates/core/src/route.rs, crates/core/tests; this slice lands after S-28.",
+            "S-23: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-23."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-29",
@@ -13625,8 +14475,10 @@
           "crates/cli/tests"
         ],
         "steps": [
+          "Before dispatch, verify and record with evidence in an amendment that the owner approves: (1) licence: crates.io lists switchyard-libsy 0.4.0 as Apache-2.0, still to be matched against the LICENSE file inside the packaged crate; (2) pin and compiler floor: the dependency is switchyard-libsy = '=0.4.0', never a range, and the checksum Cargo.lock records must equal addc771780416dd76392318a993393b28059111343ef2f1f58b3c7cf233098e1 (published 2026-11-23, rust-version 1.96.1, edition 2024); the adapter crate declares its own rust-version = '1.96.1' and must build on the workspace toolchain 1.98.1; (3) call surface: cargo tree -p tier-drop-switchyard -e normal,build lists no pyo3 and no build.rs in the tree downloads anything or builds Python; (4) integration choice: embedded libsy, or one of the gateways the Switchyard note lists, with the reason; (5) what it replaces and what stays custom.",
           "Tests first: libsy_requirement_is_exactly_0_4_0; libsy_lock_checksum_matches_crates_io; core_does_not_depend_on_libsy and cli_does_not_depend_on_libsy; switchyard_verdict_never_changes_assigned_tier; cost_is_per_completed_task; no_completed_task_gives_null_cost; partial_run_draws_no_conclusion.",
-          "Add the crate tier-drop-switchyard at crates/switchyard-adapter with switchyard-libsy = '=0.4.0' and rust-version 1.96.1, its binary writing tier-drop.switchyard_verdict/1, tier-drop.route_inputs/4 (adds switchyard), tier-drop.route_record/5, the pure function compare_baselines writing tier-drop.baseline_comparison/1, and the CLI tier-drop baseline compare --ledger A --ledger B --ledger C.",
+          "Add the crate tier-drop-switchyard at crates/switchyard-adapter with switchyard-libsy = '=0.4.0' and rust-version 1.96.1, its binary writing tier-drop.switchyard_verdict/1, tier-drop.route_inputs/4 (adds switchyard) and tier-drop.route_record/5, and the CLI tier-drop baseline compare --ledger A --ledger B --ledger C.",
+          "The comparison: three configurations, each run by the harness into its own ledger directory over the same held-out tasks (S-22's split): (A) the single-model baseline, one model named by the owner for every task; (B) this router; (C) this router, with the harness dispatching to libsy's recorded choice instead of the route's Stage 2 tier, for this comparison only. The pure function compare_baselines reads the attempts of the three ledgers and writes tier-drop.baseline_comparison/1: per configuration, tasks attempted, tasks completed with every floor passed, the Wilson 95% interval of that rate (S-22's computation), cost per completed task in micro-USD (total cost divided by completed tasks; null when none completed), and p95 latency.",
           "Run cargo tree for the call-surface and integration checks and the core's wasm build."
         ],
         "outputs": [
@@ -13766,7 +14618,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; t=$(cargo tree -p tier-drop-core); if printf '%s' \"$t\" | grep -q switchyard-libsy; then exit 1; fi"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -13781,6 +14633,66 @@
             "program": "shell.bash",
             "args": [
               "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-29.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-29.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-29.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; t=$(cargo tree -p tier-drop-core); if printf '%s' \"$t\" | grep -q switchyard-libsy; then exit 1; fi"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-29.C11",
+            "program": "shell.bash",
+            "args": [
+              "-c",
               "set -euo pipefail; t=$(cargo tree -p tier-drop-cli); if printf '%s' \"$t\" | grep -q switchyard-libsy; then exit 1; fi"
             ],
             "cwd": ".",
@@ -13792,7 +14704,7 @@
           },
           {
             "kind": "command",
-            "id": "S-29.C8",
+            "id": "S-29.C12",
             "program": "shell.bash",
             "args": [
               "-c",
@@ -13807,7 +14719,7 @@
           },
           {
             "kind": "command",
-            "id": "S-29.C9",
+            "id": "S-29.C13",
             "program": "shell.bash",
             "args": [
               "-c",
@@ -13822,7 +14734,7 @@
           },
           {
             "kind": "command",
-            "id": "S-29.C10",
+            "id": "S-29.C14",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -13839,6 +14751,7 @@
         ],
         "risk_controls": [
           "Declared context: Requirement R-66 is provisional. Element 4. Depends on: V-28 accepted and S-28 merged; S-23 merged. Dispatchable only after the five pre-dispatch checks (licence, pin and compiler floor, call surface, integration choice, what it replaces and what stays custom) are recorded with evidence in an amendment and the owner approves that amendment; the write prefixes are 'if approved'. Its readers accept tier-drop.route_inputs/1 to /4 and tier-drop.route_record/1 to /5 (correction M3). Open question 10 (baseline model, spend cap) is the owner's.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Write scope note: crates/switchyard-adapter/ is new.",
           "Write scope note: Cargo.toml: workspace members only.",
           "Write scope note: crates/core/src/baseline.rs is new.",
@@ -13900,11 +14813,11 @@
           "qa/V-29"
         ],
         "steps": [
-          "Rerun every S-29 check on the frozen tip.",
+          "Rerun the five pre-dispatch checks and every S-29 check on the frozen tip.",
           "Recompute one configuration's cost per completed task by hand from its ledger.",
           "Mutant (a): move the dependency into crates/core/Cargo.toml; core_does_not_depend_on_libsy fails.",
           "Mutant (b): loosen the pin to 0.4; libsy_requirement_is_exactly_0_4_0 fails.",
-          "Mutant (c): add pyo3 as a dependency of crates/switchyard-adapter; the cargo tree -p tier-drop-switchyard check lists it.",
+          "Mutant (c): add pyo3 as a dependency of crates/switchyard-adapter; the cargo tree -p tier-drop-switchyard check lists it (switchyard-libsy 0.4.0 has no feature that could be turned on instead).",
           "Mutant (c2): change the checksum recorded for switchyard-libsy in Cargo.lock by one character; libsy_lock_checksum_matches_crates_io fails.",
           "Mutant (d): let the libsy verdict replace the route's tier; switchyard_verdict_never_changes_assigned_tier fails.",
           "Mutant (e): divide total cost by attempts instead of completed tasks; cost_is_per_completed_task fails.",
@@ -14007,7 +14920,7 @@
             "program": "shell.bash",
             "args": [
               "-c",
-              "set -euo pipefail; t=$(cargo tree -p tier-drop-core); if printf '%s' \"$t\" | grep -q switchyard-libsy; then exit 1; fi"
+              "set -euo pipefail; b=$(git merge-base main HEAD); for f in crates/core/src/plan.rs crates/core/src/adjacent.rs crates/core/src/decision.rs; do s=$(git show \"$b:$f\" | grep -n 'mod tests' | head -n 1 | cut -d: -f1); test -n \"$s\"; git diff -U0 \"$b\" -- \"$f\" | { grep -E '^@@' || true; } | sed -E 's/^@@ -([0-9]+).*/\\1/' | awk -v s=\"$s\" '$1+0 >= s {bad=1} END {exit bad}'; done"
             ],
             "cwd": ".",
             "env": {},
@@ -14022,6 +14935,66 @@
             "program": "shell.bash",
             "args": [
               "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- registry/registry.example.json crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-29.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-29.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-29.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; t=$(cargo tree -p tier-drop-core); if printf '%s' \"$t\" | grep -q switchyard-libsy; then exit 1; fi"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-29.C11",
+            "program": "shell.bash",
+            "args": [
+              "-c",
               "set -euo pipefail; t=$(cargo tree -p tier-drop-cli); if printf '%s' \"$t\" | grep -q switchyard-libsy; then exit 1; fi"
             ],
             "cwd": ".",
@@ -14033,7 +15006,7 @@
           },
           {
             "kind": "command",
-            "id": "V-29.C8",
+            "id": "V-29.C12",
             "program": "shell.bash",
             "args": [
               "-c",
@@ -14048,7 +15021,7 @@
           },
           {
             "kind": "command",
-            "id": "V-29.C9",
+            "id": "V-29.C13",
             "program": "shell.bash",
             "args": [
               "-c",
@@ -14063,7 +15036,7 @@
           },
           {
             "kind": "command",
-            "id": "V-29.C10",
+            "id": "V-29.C14",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -14124,24 +15097,25 @@
           "registry"
         ],
         "write_prefixes": [
-          "plan/amendments"
+          "plan/amendments/<date>-tokedex-verdict.md"
         ],
         "steps": [
-          "Keep a position paper by the model-tier-drop PM outside this repository, in the private evidence root, opening with a 'Files opened' section, comparing Tokedex's routing decision, fallback and agent interface with the Dec 7 routing-pattern spec.",
+          "Keep a position paper by the model-tier-drop PM outside this repository, in the private evidence root, opening with a 'Files opened' section. It compares Tokedex's routing decision, fallback and agent interface with the Dec 7 routing-pattern spec, and covers the fork notes in the task: upstream takes no outside pull requests, and Docker Compose is the recommended gateway path while the owner avoids Docker, so npm start and the in-process Rust SDK are checked.",
           "Keep a position paper by the model-atlas PM, with its own 'Files opened' section, comparing Tokedex's provider-knowledge dataset with models.dev and Catwalk.",
-          "Record the joint verdict, exactly one of adopt_as_is, fork_and_adapt or borrow_ideas_only, with reasons and the fork decision, as the one-line outcome in the task 'Consider Tokedex capabilities and possibly fork'.",
+          "Record the joint verdict, exactly one of adopt_as_is, fork_and_adapt or borrow_ideas_only, with reasons and the fork decision, as the one-line outcome in the task 'Consider Tokedex capabilities and possibly fork' (each PM adds its own line to claimed_by; per the PO order, nothing else in the vault is edited). The approved amendment records the joint verdict as borrow_ideas_only, no fork, and says S-30 records it.",
           "Write plan/amendments/<date>-tokedex-verdict.md: the verdict, both papers named with their sha256, and any follow-on slice named as a later proposal. No slice in the proposal changes because of it."
         ],
         "outputs": [
           {
-            "path": "plan/amendments",
-            "purpose": "Within the write scope of S-30.",
-            "media_type": "inode/directory"
+            "path": "plan/amendments/<date>-tokedex-verdict.md",
+            "purpose": "The verdict amendment: the verdict, both papers named with their sha256, and any follow-on slice named as a later proposal.",
+            "media_type": "text/markdown"
           }
         ],
         "checks": [],
         "risk_controls": [
           "Declared context: Element 5. A decision record, not code. Requirements: none. Depends on: the joint verdict of the model-tier-drop PM and the model-atlas PM; this slice records it and cannot finish before it exists. It touches no code and may run beside any slice. The approved amendment records the verdict done 2026-12-16 (borrow ideas only, no fork) and that S-30 records it.",
+          "Declared context: epics E2 and E5; epic_id holds the first.",
           "Write scope note: plan/amendments/<date>-tokedex-verdict.md is new.",
           "Proof 1: each paper's sha256 equals the value in the amendment.",
           "Proof 2: the amendment's verdict line is exactly one of the three values and equals the task's outcome line.",
@@ -14197,7 +15171,6 @@
           "qa/V-30"
         ],
         "steps": [
-          "Rerun every S-30 check on the frozen tip.",
           "Reopen both papers, the task and the amendment.",
           "Mutant (a): change one byte of a paper; proof 1 fails.",
           "Mutant (b): write the verdict as adopt; proof 2 fails.",
@@ -14245,7 +15218,14 @@
           "role": "supports"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-22: write scopes overlap at crates/cli/tests; this slice lands after S-22.",
+            "S-23: write scopes overlap at crates/cli/tests; this slice lands after S-23."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-31",
@@ -14347,6 +15327,69 @@
             "program": "shell.bash",
             "args": [
               "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core crates/worker registry)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-31.C5",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-31.C6",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-31.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-31.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
               "set -euo pipefail; charter check --strict"
             ],
             "cwd": ".",
@@ -14358,7 +15401,7 @@
           },
           {
             "kind": "command",
-            "id": "S-31.C5",
+            "id": "S-31.C9",
             "program": "git.gitleaks",
             "args": [
               "protect",
@@ -14375,9 +15418,7 @@
         ],
         "risk_controls": [
           "Declared context: Interim, not protected. Normative design: plan/amendments/2026-12-16-routing-approved-build-2.md, section S-31. Depends on: S-22 merged.",
-          "git diff <base> -- crates/core crates/worker registry is empty.",
-          "No comment line added in first-party code.",
-          "The CI run on the frozen head succeeds.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
           "Leaves out: minimill's reader (Build 1 upgrades it to accept /2); the customer test, which mister-clean runs on minimill's main against this fixture's sha256.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
@@ -14507,6 +15548,69 @@
             "program": "shell.bash",
             "args": [
               "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core crates/worker registry)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-31.C5",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-31.C6",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-31.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-31.C8",
+            "program": "shell.bash",
+            "args": [
+              "-c",
               "set -euo pipefail; charter check --strict"
             ],
             "cwd": ".",
@@ -14518,7 +15622,7 @@
           },
           {
             "kind": "command",
-            "id": "V-31.C5",
+            "id": "V-31.C9",
             "program": "git.gitleaks",
             "args": [
               "detect",
@@ -14560,7 +15664,15 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-25: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-25.",
+            "S-35: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-35.",
+            "S-19: write scopes overlap at crates/worker/src; this slice lands after S-19."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-32",
@@ -14570,7 +15682,8 @@
         "requirement_ids": [],
         "depends_on": [
           "S-25",
-          "S-35"
+          "S-35",
+          "S-19"
         ],
         "verifies": null,
         "objective": "Pass every routing entry point a caller-built UTC instant, list stale and unknown model-atlas route facts, and refuse altered or misbound evidence.",
@@ -14589,11 +15702,11 @@
           "crates/worker/src"
         ],
         "steps": [
-          "Every routing entry point of the core (plan_next, adjacent, decide, the S-25 route) takes now: UtcInstant, a type that parses only RFC 3339 UTC with a Z suffix and is built only by the caller; the CLI builds it from its clock at each command, the Worker from the request time of its runtime, tests pass fixed values; no entry point defaults it.",
-          "Freshness: expiry is read from the model-atlas route record (model-atlas.route/1), not the card. A registry/3 model may name its route as atlas_route (model-atlas:<route id>@<export_version>, the route id read from the export, never derived by hand). A route is stale when the UTC date of now minus its last_verified is strictly greater than its freshness_days, in whole days. A route without freshness_days is refused as malformed; this repository keeps no default and reads none from mister-clean. No valid_until field is added anywhere. A model with no atlas_route is listed as freshness_unknown. The decision and route records list stale and unknown routes by model id and route id. Before routing, the CLI may read mister-clean's canary status as evidence.",
-          "Policy freshness.reject_stale (in the next policy version) defaults to false: stale facts are listed and routing continues; it becomes true only in a later slice, after model-atlas publishes a fresh export and the re-pin lands.",
+          "Every routing entry point of the core (plan_next, adjacent, decide, the S-25 route) takes now: UtcInstant, a type that parses only RFC 3339 UTC with a Z suffix and is built only by the caller. The CLI builds it from its clock at each command; the Worker from the request time of its runtime; tests pass fixed values. No entry point defaults it.",
+          "Freshness (rule agreed with mister-clean and model-atlas, drift canary r2, 2026-12-16): expiry is read from the model-atlas ROUTE record (model-atlas.route/1), not the card. A registry/3 model may name its route as atlas_route (model-atlas:<route id>@<export_version>, the route id read from the export, never derived by hand). A route is stale when the UTC date of now minus its last_verified is strictly greater than its freshness_days, in whole days. model-atlas applies its own defaults at load, so every exported route carries freshness_days; a route without one is refused as malformed, and this repository keeps no default and reads none from mister-clean. No valid_until field is added anywhere. A model with no atlas_route is listed as freshness_unknown. The decision and route records list stale and unknown routes by model id and route id. Before routing, the CLI may read mister-clean's canary status as evidence (quarantined routes listed, never silently dropped).",
+          "Policy freshness.reject_stale (in the next policy version) defaults to false: stale facts are listed and routing continues. It becomes true only in a later slice, after model-atlas publishes a fresh export and the re-pin lands; until then the stale list goes in the Owner Decision Packet.",
           "Altered evidence is refused: a disqualification, attempt or route record whose record_sha256 does not recompute is refused with the record id and both digests. Misbound evidence is refused: a disqualification whose registry_as_of or family does not match the registry and task it is used with, or an export fact whose card does not match the model's atlas_ref, is refused with both values.",
-          "Tests: entry_points_require_now, stale_fact_is_listed_not_refused_by_default, stale_fact_is_refused_when_reject_stale, boundary_day_is_fresh, route_without_freshness_days_is_refused, card_freshness_is_not_read, altered_record_is_refused, misbound_disqualification_is_refused, atlas_card_mismatch_is_refused, non_utc_offset_is_refused."
+          "Tests: entry_points_require_now (a compile-time signature test per entry point), stale_fact_is_listed_not_refused_by_default, stale_fact_is_refused_when_reject_stale, boundary_day_is_fresh (on the UTC date last_verified + freshness_days, at 23:59:59Z, the route is fresh; at 00:00:00Z the next day it is stale), route_without_freshness_days_is_refused, card_freshness_is_not_read, altered_record_is_refused, misbound_disqualification_is_refused, atlas_card_mismatch_is_refused, non_utc_offset_is_refused."
         ],
         "outputs": [
           {
@@ -14622,9 +15735,44 @@
             "media_type": "inode/directory"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "S-32.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-32.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "Declared context: Interim, not protected. Epics E1 E2. Depends on: S-25 merged. Rule agreed with mister-clean and model-atlas (drift canary r2, 2026-12-16).",
+          "Declared context: epics E1 and E2; epic_id holds the first.",
           "The core reads no clock: every time the engine needs is a value the caller passes in.",
           "Every new record carries schema_version and, in a ledger, record_sha256. Closed sets are enums with no _ arm. No comment line is added in first-party code.",
           "No Python and no authored plain JavaScript files.",
@@ -14646,8 +15794,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
-          "role": "declares"
+          "locator": "## S-32 Trusted UTC and evidence freshness — kind: implement — epics E1 E2",
+          "role": "supports"
         }
       ],
       "attributes": {},
@@ -14675,8 +15823,7 @@
           "qa/V-32"
         ],
         "steps": [
-          "Rerun the S-32 checks on the frozen tip.",
-          "Apply the mutants of the S-32 DONE list.",
+          "Rerun every S-32 check on the frozen tip.",
           "Write the verdict to qa/V-32/verdict.md."
         ],
         "outputs": [
@@ -14686,7 +15833,41 @@
             "media_type": "text/markdown"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "V-32.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-32.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "QA is a model family different from the implementer's and does not edit the branch.",
           "No Python and no authored plain JavaScript files.",
@@ -14715,7 +15896,14 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-32: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-32.",
+            "S-29: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-29."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-33",
@@ -14769,7 +15957,41 @@
             "media_type": "inode/directory"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "S-33.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-33.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "Declared context: Interim, not protected. Depends on: S-32 merged, and model-atlas publishing data_class routing metadata in an export this repository re-pins to (held until local-1 and local-2 ship together).",
           "Declared context: placed last because it waits on model-atlas's data_class export; a later graph revision moves it earlier if that export is pinned before S-27 is dispatched.",
@@ -14794,8 +16016,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
-          "role": "declares"
+          "locator": "## S-33 Workload policy — kind: implement — epic E2",
+          "role": "supports"
         }
       ],
       "attributes": {},
@@ -14823,8 +16045,7 @@
           "qa/V-33"
         ],
         "steps": [
-          "Rerun the S-33 checks on the frozen tip.",
-          "Apply the mutants of the S-33 DONE list.",
+          "Rerun every S-33 check on the frozen tip.",
           "Write the verdict to qa/V-33/verdict.md."
         ],
         "outputs": [
@@ -14834,7 +16055,41 @@
             "media_type": "text/markdown"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "V-33.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-33.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "QA is a model family different from the implementer's and does not edit the branch.",
           "No Python and no authored plain JavaScript files.",
@@ -14863,7 +16118,14 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-25: write scopes overlap at skill/SKILL.md; this slice lands after S-25.",
+            "S-19: write scopes overlap at README.md; this slice lands after S-19."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-34",
@@ -14872,7 +16134,8 @@
         "story_id": null,
         "requirement_ids": [],
         "depends_on": [
-          "S-25"
+          "S-25",
+          "S-19"
         ],
         "verifies": null,
         "objective": "State the held-out pass-rate rule and the micro-USD money fields in SKILL.md and the README, fix the dsh fixture, and add cost rows for s10, s14, s20, s21, s22 and s23.",
@@ -14915,7 +16178,41 @@
             "media_type": "application/jsonl"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "S-34.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-34.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "Declared context: Interim, not protected. Depends on: nothing in this list. Closes V-22 D1 and V-23 D2.",
           "No comment line is added in first-party code.",
@@ -14938,8 +16235,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
-          "role": "declares"
+          "locator": "## S-34 Docs and cost rows — kind: implement — epic E5",
+          "role": "supports"
         }
       ],
       "attributes": {},
@@ -14967,8 +16264,7 @@
           "qa/V-34"
         ],
         "steps": [
-          "Rerun the S-34 checks on the frozen tip.",
-          "Apply the mutants of the S-34 DONE list.",
+          "Rerun every S-34 check on the frozen tip.",
           "Write the verdict to qa/V-34/verdict.md."
         ],
         "outputs": [
@@ -14978,7 +16274,41 @@
             "media_type": "text/markdown"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "V-34.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-34.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "QA is a model family different from the implementer's and does not edit the branch.",
           "No Python and no authored plain JavaScript files.",
@@ -15007,7 +16337,13 @@
           "role": "declares"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-25: write scopes overlap at crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests; this slice lands after S-25."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-35",
@@ -15066,7 +16402,41 @@
             "media_type": "inode/directory"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "S-35.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-35.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "Declared context: Interim, not protected. Depends on: S-25 merged, and mister-clean.decision-evidence/1 landed in mister-clean; this repository pins the exact mister-clean commit of its declaration and validator. Landed 2026-12-16 at mister-clean c79bc68 (PR #113); the validator is run by the harness (bun src/cli.ts validate decision-evidence <file> --json with MISTER_CLEAN_SOURCE_DEVELOPMENT=1), never by the engine.",
           "Every new record carries schema_version; closed sets are enums with no _ arm; no comment line is added in first-party code.",
@@ -15089,8 +16459,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
-          "role": "declares"
+          "locator": "## S-35 Stage 0 reads decision-evidence/1 — kind: implement — epic E1",
+          "role": "supports"
         }
       ],
       "attributes": {},
@@ -15118,8 +16488,7 @@
           "qa/V-35"
         ],
         "steps": [
-          "Rerun the S-35 checks on the frozen tip.",
-          "Apply the mutants of the S-35 DONE list.",
+          "Rerun every S-35 check on the frozen tip.",
           "Write the verdict to qa/V-35/verdict.md."
         ],
         "outputs": [
@@ -15129,7 +16498,41 @@
             "media_type": "text/markdown"
           }
         ],
-        "checks": [],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "V-35.C1",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test -z \"$(grep -rnE 'std::(fs|net|time)|std::\\{[^}]*\\b(fs|net|time)\\b|SystemTime' crates/core/src || true)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-35.C2",
+            "program": "rust.cargo",
+            "args": [
+              "build",
+              "-p",
+              "tier-drop-core",
+              "--target",
+              "wasm32-unknown-unknown"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
         "risk_controls": [
           "QA is a model family different from the implementer's and does not edit the branch.",
           "No Python and no authored plain JavaScript files.",
@@ -15139,6 +16542,444 @@
         "rollback": "Revert the branch.",
         "evidence_required": [
           "The outputs of the S-35 checks rerun on the frozen tip.",
+          "Each mutant run and the test it turned red."
+        ]
+      }
+    },
+    {
+      "id": "SRC-main-merge-log",
+      "node_type": "t.source",
+      "label": "Main first-parent merge log",
+      "statement": "The first-parent merge log of main, `git log --first-parent --merges main`: the order in which slices landed.",
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "evidence": [],
+      "attributes": {},
+      "requirement": null,
+      "contract": null
+    },
+    {
+      "id": "S-36",
+      "node_type": "t.slice",
+      "label": "S-36 Re-pin the model-atlas export to 2026.12.16-2",
+      "statement": "Re-pin the model-atlas export to 2026.12.16-2, after local-1 and local-2 landed together.",
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-contracts",
+          "locator": "## S-36 Re-pin the model-atlas export to 2026.12.16-2 — kind: implement — epic E2 (model-atlas re-pin request 2026-12-16, after local-1 and local-2 landed together; interim, not protected)",
+          "role": "declares"
+        },
+        {
+          "source_id": "SRC-plan-amend-routing-approved",
+          "locator": "## Order of dispatch",
+          "role": "supports"
+        }
+      ],
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-31: write scopes overlap at crates/cli/tests, crates/cli/tests/fixtures; this slice lands after S-31."
+          ]
+        }
+      },
+      "requirement": null,
+      "contract": {
+        "id": "S-36",
+        "kind": "implement",
+        "epic_id": "E2",
+        "story_id": null,
+        "requirement_ids": [
+          "R-25"
+        ],
+        "depends_on": [
+          "S-31"
+        ],
+        "verifies": null,
+        "objective": "Re-pin the model-atlas export to 2026.12.16-2, after local-1 and local-2 landed together.",
+        "read_prefixes": [
+          "plan",
+          "crates",
+          "skill",
+          "adapters",
+          "registry"
+        ],
+        "write_prefixes": [
+          "crates/cli/src/atlas.rs",
+          "crates/cli/tests/atlas_export.rs",
+          "crates/cli/tests/fixtures",
+          "registry/registry.example.json"
+        ],
+        "steps": [
+          "Vendor model-atlas exports/model-atlas.export-2026.12.16-2.json (model-atlas main 712cce7, producing commit 31f2b7f, PINS.tsv current row) byte for byte as crates/cli/tests/fixtures/model-atlas-export-2026.12.16-2.json, replace the pinned sha256 (10e8b0bafd5facdf51643e9eee84f6e57e8475d22592bddbf872028e20650f40) and version, and remove the 2026.11.17-7 fixture in the same commit with git rm (2026.12.16-1 was an intermediate pin and is skipped).",
+          "Tests first: fifteen cards resolve with no atlas_fact_missing; a local route joins exactly (route.provider == 'provider.' + deployment id and provider_model_id == wire id; artifacts[].id is never a join key); a record the export marks stale reads as stale; the example registry's atlas_ref values name @2026.12.16-2. Every S-20 test is kept, with expectations moved only where this export's facts differ, each named in the commit message.",
+          "Change atlas.rs only if a test requires it. Money in this export is still float and converts at the boundary as S-23 does."
+        ],
+        "outputs": [
+          {
+            "path": "crates/cli/src/atlas.rs",
+            "purpose": "Within the write scope of S-36.",
+            "media_type": "text/rust"
+          },
+          {
+            "path": "crates/cli/tests/atlas_export.rs",
+            "purpose": "Within the write scope of S-36.",
+            "media_type": "text/rust"
+          },
+          {
+            "path": "crates/cli/tests/fixtures",
+            "purpose": "Within the write scope of S-36.",
+            "media_type": "inode/directory"
+          },
+          {
+            "path": "registry/registry.example.json",
+            "purpose": "Within the write scope of S-36.",
+            "media_type": "application/json"
+          }
+        ],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "S-36.C1",
+            "program": "rust.cargo",
+            "args": [
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C2",
+            "program": "rust.cargo",
+            "args": [
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C3",
+            "program": "rust.cargo",
+            "args": [
+              "test",
+              "--workspace"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C4",
+            "program": "rust.cargo",
+            "args": [
+              "test",
+              "-p",
+              "tier-drop-cli",
+              "--test",
+              "atlas_export"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C5",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C6",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C8",
+            "program": "git.gitleaks",
+            "args": [
+              "protect",
+              "--staged",
+              "--redact"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
+        "risk_controls": [
+          "Declared context: Interim, not protected. Depends on: S-31 merged (main).",
+          "Write scope note: registry/registry.example.json: the atlas_ref export versions only.",
+          "Write scope note: any existing test that names the old export version is also a write prefix.",
+          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
+          "No Python and no authored plain JavaScript files.",
+          "No secret, phone number, account identifier or internal hostname in any file.",
+          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
+        ],
+        "rollback": "Revert the merge commit on main. After landing, the PM sends PM-MODEL-ATLAS the consumer commit sha and date for its CONSUMERS.tsv row.",
+        "evidence_required": []
+      }
+    },
+    {
+      "id": "V-36",
+      "node_type": "t.slice",
+      "label": "V-36 Verify the re-pin to 2026.12.16-2",
+      "statement": "Rerun the S-36 checks on the frozen tip, confirm the fixture bytes equal model-atlas's file at its PINS.tsv current row, and apply four mutants.",
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-contracts",
+          "locator": "## V-36 Verify the re-pin to 2026.12.16-2 — kind: verify — verifies S-36",
+          "role": "declares"
+        }
+      ],
+      "attributes": {},
+      "requirement": null,
+      "contract": {
+        "id": "V-36",
+        "kind": "verify",
+        "epic_id": "E2",
+        "story_id": null,
+        "requirement_ids": [
+          "R-25"
+        ],
+        "depends_on": [
+          "S-36"
+        ],
+        "verifies": "S-36",
+        "objective": "Rerun the S-36 checks on the frozen tip, confirm the fixture bytes equal model-atlas's file at its PINS.tsv current row, and apply four mutants.",
+        "read_prefixes": [
+          "plan",
+          "crates",
+          "skill",
+          "adapters",
+          "registry",
+          "qa"
+        ],
+        "write_prefixes": [
+          "qa/V-36"
+        ],
+        "steps": [
+          "Rerun every S-36 check on the frozen tip.",
+          "Confirm the fixture bytes equal model-atlas's file at its PINS.tsv current row.",
+          "Mutant (a): edit one byte of the fixture; the sha test fails.",
+          "Mutant (b): remove one of the seven new cards from the expected list; the card test fails.",
+          "Mutant (c): join a local route through artifacts[].id instead of the wire id; the join test fails.",
+          "Mutant (d): read a stale record as fresh; the stale test fails.",
+          "Write the verdict to qa/V-36/verdict.md."
+        ],
+        "outputs": [
+          {
+            "path": "qa/V-36/verdict.md",
+            "purpose": "QA verdict for S-36.",
+            "media_type": "text/markdown"
+          }
+        ],
+        "checks": [
+          {
+            "kind": "command",
+            "id": "V-36.C1",
+            "program": "rust.cargo",
+            "args": [
+              "fmt",
+              "--all",
+              "--check"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C2",
+            "program": "rust.cargo",
+            "args": [
+              "clippy",
+              "--workspace",
+              "--all-targets",
+              "--",
+              "-D",
+              "warnings"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C3",
+            "program": "rust.cargo",
+            "args": [
+              "test",
+              "--workspace"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C4",
+            "program": "rust.cargo",
+            "args": [
+              "test",
+              "-p",
+              "tier-drop-cli",
+              "--test",
+              "atlas_export"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 3600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C5",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); test -z \"$(git diff \"$b\" -- crates/core crates/worker)\""
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C6",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; gh run list --repo bradheitmann/model-tier-drop --commit \"$(git rev-parse HEAD)\" --limit 1 --json conclusion | jq -e '.[0].conclusion == \"success\"'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 120,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C7",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; charter check --strict"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C8",
+            "program": "git.gitleaks",
+            "args": [
+              "detect",
+              "--redact"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          }
+        ],
+        "risk_controls": [
+          "QA is a model family different from the implementer's and does not edit the branch.",
+          "No Python and no authored plain JavaScript files.",
+          "No secret, phone number, account identifier or internal hostname in the verdict.",
+          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
+        ],
+        "rollback": "Revert the branch.",
+        "evidence_required": [
+          "The outputs of the S-36 checks rerun on the frozen tip.",
           "Each mutant run and the test it turned red."
         ]
       }
@@ -21900,7 +23741,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-12",
       "to": "S-01",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/Cargo.toml, crates/cli/src/main.rs.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -21918,7 +23759,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-12",
       "to": "S-02",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: Cargo.lock.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -21936,7 +23777,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-12",
       "to": "S-03",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: Cargo.lock, crates/cli.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22098,7 +23939,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-13",
       "to": "S-12",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22242,7 +24083,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-17",
       "to": "S-16",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22296,7 +24137,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-18",
       "to": "S-17",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22458,7 +24299,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-21",
       "to": "S-20",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22602,7 +24443,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-22",
       "to": "S-21",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/tests, crates/core/src, crates/core/tests, crates/worker/src, skill/references.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22764,7 +24605,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-23",
       "to": "S-22",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests, crates/worker/src, registry, skill/references.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22872,7 +24713,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-24",
       "to": "S-21",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/core/src/registry.rs, crates/core/tests, skill/references/registry.md.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22890,7 +24731,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-24",
       "to": "S-22",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/core/src, crates/core/tests, skill/references.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -22908,7 +24749,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-24",
       "to": "S-23",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/core/src, crates/core/tests, skill/references.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -23016,7 +24857,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-25",
       "to": "S-24",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/core/src/lib.rs, crates/core/src/plan.rs, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -23034,7 +24875,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-25",
       "to": "S-22",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests, skill/references.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -23142,7 +24983,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-26",
       "to": "S-25",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src/main.rs, crates/cli/tests, crates/core/src/lib.rs, crates/core/src/route.rs, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-proposed",
@@ -23214,7 +25055,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-27",
       "to": "S-26",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src/main.rs, crates/cli/tests, crates/core/src/lib.rs, crates/core/src/route.rs, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-proposed",
@@ -23286,7 +25127,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-28",
       "to": "S-27",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/tests, crates/core/src/route.rs, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-proposed",
@@ -23358,7 +25199,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-29",
       "to": "S-28",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/tests, crates/core/src/route.rs, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-proposed",
@@ -23376,7 +25217,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-29",
       "to": "S-23",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-proposed",
@@ -23502,7 +25343,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-31",
       "to": "S-22",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-contracts",
@@ -23592,7 +25433,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-32",
       "to": "S-25",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
@@ -23646,7 +25487,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-33",
       "to": "S-32",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
@@ -23736,7 +25577,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-35",
       "to": "S-25",
-      "rationale": "The contract's Depends on line names this slice as a prerequisite.",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
@@ -23786,69 +25627,15 @@
       "qualifiers": {}
     },
     {
-      "id": "e:requires_completion:S-12:S-11",
-      "edge_type": "r.requires_completion",
-      "from": "S-12",
-      "to": "S-11",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
-      "evidence": [
-        {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: b2c5ba2 Merge branch 'atlas-customer': S-12 registry facts from a pinned model-atlas export (MTD/QA accepted; polyswarm MODEL-ATLAS customer test)",
-          "role": "supports"
-        }
-      ],
-      "lifecycle": "active",
-      "epistemic": "declared",
-      "authority": "delegated",
-      "qualifiers": {}
-    },
-    {
       "id": "e:requires_completion:S-16:S-13",
       "edge_type": "r.requires_completion",
       "from": "S-16",
       "to": "S-13",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-13 in the recorded order; write scopes overlap at: crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures.",
       "evidence": [
         {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: 922fd61 Merge branch 's16': re-pin model-atlas export to 2026.11.05-2, unknown-cost reason stated once (MTD/QA accepted)",
-          "role": "supports"
-        }
-      ],
-      "lifecycle": "active",
-      "epistemic": "declared",
-      "authority": "delegated",
-      "qualifiers": {}
-    },
-    {
-      "id": "e:requires_completion:S-19:S-18",
-      "edge_type": "r.requires_completion",
-      "from": "S-19",
-      "to": "S-18",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
-      "evidence": [
-        {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main (MTD/QA accepted)",
-          "role": "supports"
-        }
-      ],
-      "lifecycle": "active",
-      "epistemic": "declared",
-      "authority": "delegated",
-      "qualifiers": {}
-    },
-    {
-      "id": "e:requires_completion:S-20:S-19",
-      "edge_type": "r.requires_completion",
-      "from": "S-20",
-      "to": "S-19",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
-      "evidence": [
-        {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: d54298b Merge s20: re-pin the model-atlas export to 2026.11.17-7 (S-20; DEV claude-sonnet-5-5 high, QA grok-4.7 xhigh, accepted)",
+          "source_id": "SRC-main-merge-log",
+          "locator": "922fd61 Merge branch 's16': re-pin model-atlas export to 2026.11.05-2, unknown-cost reason stated once",
           "role": "supports"
         }
       ],
@@ -23862,11 +25649,11 @@
       "edge_type": "r.requires_completion",
       "from": "S-14",
       "to": "S-20",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-20 in the recorded order; write scopes overlap at: crates/cli/tests.",
       "evidence": [
         {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: ddb7e95 Merge s14: registry/2 and adjacent escalation moves (S-14 accepted V-14; contains S-10 accepted V-10), landed ahead of S-21 per the order of 2026-12-15",
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
           "role": "supports"
         }
       ],
@@ -23880,11 +25667,11 @@
       "edge_type": "r.requires_completion",
       "from": "S-21",
       "to": "S-14",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-14 in the recorded order; write scopes overlap at: crates/cli/tests, crates/core/src/registry.rs, crates/core/tests, registry/registry.example.json, skill/references/registry.md.",
       "evidence": [
         {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: b96f1a6 Merge s21: registry/2 with atlas_ref and llm-serve deployment ids (S-21; DEV claude-sonnet-5-5 high, QA grok-4.7 xhigh, accepted)",
+          "source_id": "SRC-main-merge-log",
+          "locator": "b96f1a6 Merge s21: registry/2 with atlas_ref and llm-serve deployment ids",
           "role": "supports"
         }
       ],
@@ -23898,11 +25685,11 @@
       "edge_type": "r.requires_completion",
       "from": "S-31",
       "to": "S-23",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-23 in the recorded order; write scopes overlap at: crates/cli/tests.",
       "evidence": [
         {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: adf2dbf Merge s31: a produced disqualification/2 record, published (S-31; DEV claude-opus-5-5 high, QA grok-4.7 xhigh; interim, not protected)",
+          "source_id": "SRC-main-merge-log",
+          "locator": "adf2dbf Merge s31: a produced disqualification/2 record, published",
           "role": "supports"
         }
       ],
@@ -23916,7 +25703,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-26",
       "to": "S-32",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-32 in the recorded order; write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
@@ -23934,7 +25721,7 @@
       "edge_type": "r.requires_completion",
       "from": "S-34",
       "to": "S-25",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-25 in the recorded order; write scopes overlap at: skill/SKILL.md.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
@@ -23948,29 +25735,11 @@
       "qualifiers": {}
     },
     {
-      "id": "e:requires_completion:S-25:S-31",
-      "edge_type": "r.requires_completion",
-      "from": "S-25",
-      "to": "S-31",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
-      "evidence": [
-        {
-          "source_id": "SRC-plan-contracts",
-          "locator": "git log --first-parent --merges main: adf2dbf Merge s31: a produced disqualification/2 record, published (S-31; DEV claude-opus-5-5 high, QA grok-4.7 xhigh; interim, not protected)",
-          "role": "supports"
-        }
-      ],
-      "lifecycle": "active",
-      "epistemic": "declared",
-      "authority": "delegated",
-      "qualifiers": {}
-    },
-    {
       "id": "e:requires_completion:S-32:S-35",
       "edge_type": "r.requires_completion",
       "from": "S-32",
       "to": "S-35",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-35 in the recorded order; write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
@@ -23988,12 +25757,282 @@
       "edge_type": "r.requires_completion",
       "from": "S-33",
       "to": "S-29",
-      "rationale": "The slice lands after this one in the recorded order, and their write scopes overlap.",
+      "rationale": "Lands after S-29 in the recorded order; write scopes overlap at: crates/cli/src, crates/cli/tests, crates/core/src, crates/core/tests.",
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
           "locator": "## Order of dispatch",
           "role": "declares"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-20:S-18",
+      "edge_type": "r.requires_completion",
+      "from": "S-20",
+      "to": "S-18",
+      "rationale": "Lands after S-18 in the recorded order; write scopes overlap at: crates/cli/src/atlas.rs, crates/cli/tests/atlas_export.rs, crates/cli/tests/fixtures.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "d54298b Merge s20: re-pin the model-atlas export to 2026.11.17-7",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:closes:V-36:S-36",
+      "edge_type": "r.closes",
+      "from": "V-36",
+      "to": "S-36",
+      "rationale": "The verifier is the paired QA slice for this implementation slice.",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-contracts",
+          "locator": "## V-36 Verify the re-pin to 2026.12.16-2 — kind: verify — verifies S-36",
+          "role": "declares"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:V-36:S-36",
+      "edge_type": "r.requires_completion",
+      "from": "V-36",
+      "to": "S-36",
+      "rationale": "The verifier runs on the implementation's frozen tip.",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-contracts",
+          "locator": "## V-36 Verify the re-pin to 2026.12.16-2 — kind: verify — verifies S-36",
+          "role": "declares"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-36:S-31",
+      "edge_type": "r.requires_completion",
+      "from": "S-36",
+      "to": "S-31",
+      "rationale": "The contract's Depends on line names this slice as a prerequisite. Write scopes overlap at: crates/cli/tests, crates/cli/tests/fixtures.",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-contracts",
+          "locator": "## S-36 Re-pin the model-atlas export to 2026.12.16-2 — kind: implement — epic E2 (model-atlas re-pin request 2026-12-16, after local-1 and local-2 landed together; interim, not protected)",
+          "role": "declares"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-25:S-36",
+      "edge_type": "r.requires_completion",
+      "from": "S-25",
+      "to": "S-36",
+      "rationale": "Lands after S-36 in the recorded order; write scopes overlap at: crates/cli/tests.",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-amend-routing-approved",
+          "locator": "## Order of dispatch",
+          "role": "declares"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-19:S-01",
+      "edge_type": "r.requires_completion",
+      "from": "S-19",
+      "to": "S-01",
+      "rationale": "Lands after S-01 in the recorded order; write scopes overlap at: .github, README.md, crates/worker/src.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-19:S-03",
+      "edge_type": "r.requires_completion",
+      "from": "S-19",
+      "to": "S-03",
+      "rationale": "Lands after S-03 in the recorded order; write scopes overlap at: README.md.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-19:S-05",
+      "edge_type": "r.requires_completion",
+      "from": "S-19",
+      "to": "S-05",
+      "rationale": "Lands after S-05 in the recorded order; write scopes overlap at: crates/worker.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-19:S-06",
+      "edge_type": "r.requires_completion",
+      "from": "S-19",
+      "to": "S-06",
+      "rationale": "Lands after S-06 in the recorded order; write scopes overlap at: README.md, crates/worker/README.md.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-19:S-09",
+      "edge_type": "r.requires_completion",
+      "from": "S-19",
+      "to": "S-09",
+      "rationale": "Lands after S-09 in the recorded order; write scopes overlap at: .github, README.md.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-21:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-21",
+      "to": "S-19",
+      "rationale": "Lands after S-19 in the recorded order; write scopes overlap at: crates/worker/src.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b96f1a6 Merge s21: registry/2 with atlas_ref and llm-serve deployment ids",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-22:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-22",
+      "to": "S-19",
+      "rationale": "Lands after S-19 in the recorded order; write scopes overlap at: crates/worker/src.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "85057c9 Merge s22: trustworthy disqualification",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-23:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-23",
+      "to": "S-19",
+      "rationale": "Lands after S-19 in the recorded order; write scopes overlap at: crates/worker/src.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "657fde9 Merge s23: money as integer micro-USD",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-32:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-32",
+      "to": "S-19",
+      "rationale": "Lands after S-19 in the recorded order; write scopes overlap at: crates/worker/src.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-34:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-34",
+      "to": "S-19",
+      "rationale": "Lands after S-19 in the recorded order; write scopes overlap at: README.md.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
         }
       ],
       "lifecycle": "active",
