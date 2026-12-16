@@ -81,7 +81,7 @@ Depends on: S-25 merged, and `mister-clean.decision-evidence/1` landed in mister
 
 ## Order of dispatch
 
-S-24 and S-31 in parallel (disjoint write prefixes); then S-25, S-32, S-26 in order; S-34 at any time; S-33 when model-atlas's `data_class` export is pinned; S-35 when decision-evidence/1 lands in mister-clean; S-27 when the outrider packet schema is agreed; S-28 only on the owner's explicit approval after a confirmed frontier deadlock; S-29 after the owner answers the proposal's open question 10 and its five pre-dispatch checks pass. At most two DEV seats at once; QA one at a time.
+S-24 and S-31 in parallel (disjoint write prefixes); then S-36 (the model-atlas re-pin to 2026.12.16-2, requested after local-1 and local-2 landed together), S-25, S-35 (decision-evidence/1 landed at mister-clean c79bc68), S-32, S-26 in order; S-34 after S-25; S-33 when model-atlas's `data_class` export is pinned (placed last in the PlanGraph until then); S-27 when the outrider packet schema is agreed; S-28 only on the owner's explicit approval after a confirmed frontier deadlock; S-29 after the owner answers the proposal's open question 10 and its five pre-dispatch checks pass. At most two DEV seats at once; QA one at a time.
 
 ## Backlog (recorded; not a build, and not inside the three-build cap)
 
