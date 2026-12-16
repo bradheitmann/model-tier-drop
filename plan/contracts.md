@@ -321,3 +321,14 @@ Rollback: revert the branch. Evidence: the outputs, and the CI run id on the fro
 ## V-19 Verify the build tool pin — kind: verify — verifies S-19
 
 QA (different family from the author) reruns the S-19 checks on the frozen tip, reads the CI run on the frozen head with `gh run view`, and applies mutants: (a) remove `@0.8.7` from the install in `ci.yml` (`build_tool_is_pinned_in_wrangler_and_ci` fails); (b) remove it from `wrangler.jsonc` (the same test fails); (c) set both installs to `worker-build@0.9.0` (`build_tool_pin_matches_locked_worker` fails). QA does not run an unpinned install on the host: it would replace the shared worker-build.
+
+## S-20 Re-pin the model-atlas export to 2026.11.17-7 — kind: implement — epic E2 (owner order 2026-12-15, relayed by the llm-serve PM)
+
+Requirements: R-25. Depends on: nothing unmerged (main; `crates/cli` only). Write prefixes: `crates/cli/src/atlas.rs`, `crates/cli/tests/atlas_export.rs`, `crates/cli/tests/fixtures/`.
+Steps: 1. Vendor model-atlas `exports/model-atlas.export-2026.11.17-7.json` byte for byte as `crates/cli/tests/fixtures/model-atlas-export-2026.11.17-7.json`, replace the pinned sha256 (80b930ee2dc724cad613193ece7654a395da7802fc08cbfb267409460461efd5) and version, and remove the 2026.11.10-2 fixture in the same commit with `git rm`. 2. Tests first: eight cards resolve with no `atlas_fact_missing` (adds `gpt-6.1-terra`); card `gpt-6.1-terra` read through `route.openai.gpt-6-1-terra` gives cost Known 1.0 in / 5.0 out with a source that resolves in the export, maker Known, and the route's stated context (1050000); every S-18 test is kept, with expectations moved only where this export's facts differ, each named in the commit message. 3. Change `atlas.rs` only if a test requires it. No new comments; delete comment lines the change makes false.
+Checks: as S-16.
+Rollback: revert the branch. After landing, the PM tells PM-MODEL-ATLAS, who updates the tier-drop row in model-atlas `exports/CONSUMERS.tsv`.
+
+## V-20 Verify the re-pin to 2026.11.17-7 — kind: verify — verifies S-20
+
+QA (different family from the author, different reasoning level) reruns the S-20 checks on the frozen tip, confirms the fixture bytes equal model-atlas's file at its PINS.tsv current row, and applies mutants: (a) edit one byte of the fixture (the sha test fails); (b) remove `gpt-6.1-terra` from the card list (the card-count test fails); (c) change the expected terra output price (the terra test fails, proving it reads the export).
