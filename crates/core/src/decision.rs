@@ -330,7 +330,7 @@ mod tests {
     use super::*;
     use crate::canonical::record_sha256;
     use crate::disqualification::DisqualificationReason;
-    use crate::testutil::{attempt, bad, good, single, task_classify, task_generate};
+    use crate::testutil::{attempt, bad, good, single, split_for, task_classify, task_generate};
 
     fn scored(t: &Task, id: &str, model: &str, q: f64, cost: f64, latency: u64) -> Attempt {
         let mut a = attempt(
@@ -444,16 +444,21 @@ mod tests {
                     bad(),
                 );
                 a.recorded_at = format!("2026-10-19T12:0{i}:00Z");
+                a.eval_item_id = Some(format!("item-{i}"));
                 a
             })
             .collect();
-        // five failures of one single: the threshold alone decides here
         let mut threshold_only = p.clone();
         threshold_only.disqualify.require_full_coverage = false;
         let dq = crate::disqualification::assess_disqualification(
             &t.family,
             Tier::CheapGeneralist,
             &failed,
+            &split_for(
+                &t.family,
+                &["item-0", "item-1", "item-2", "item-3", "item-4"],
+                &[],
+            ),
             &t,
             &r,
             &r.as_of,
@@ -513,11 +518,123 @@ mod tests {
         let t = task_generate();
         let a = scored(&t, "a1", "qwen-3.8-27b", 0.95, 0.001, 100);
         let d = decide(&t, &Registry::example(), &[], &[a], &Policy::default());
-        assert_eq!(d.schema_version, "tier-drop.routing_decision/1");
+        assert_eq!(d.schema_version, "tier-drop.routing_decision/2");
         let mut v = serde_json::to_value(&d).unwrap();
-        assert_eq!(v["schema_version"], "tier-drop.routing_decision/1");
+        assert_eq!(v["schema_version"], "tier-drop.routing_decision/2");
         assert_eq!(d.record_sha256, record_sha256(&v));
         v["schema_version"] = serde_json::json!("other");
         assert_ne!(d.record_sha256, record_sha256(&v));
+    }
+
+    fn missing(t: &Task, id: &str, model: &str, metrics: &[(&str, f64)]) -> Attempt {
+        let mut a = attempt(t, id, single(model, "none"), Outcome::Answered, metrics);
+        a.cost_usd = 0.0001;
+        a.latency_ms = 10;
+        a
+    }
+
+    #[test]
+    fn decide_unmeasured_attempt_ranks_after_every_measured_one_and_never_scores_zero() {
+        let t = task_generate();
+        let measured_t3 = scored(&t, "m-t3", "qwen-3.8-27b", 0.91, 0.010, 900);
+        let measured_t4 = scored(&t, "m-t4", "mistral-4", 0.92, 0.020, 900);
+        let unmeasured_t3 = missing(
+            &t,
+            "u-t3",
+            "glm-5.3-flash",
+            &[("quality", 0.99), ("accuracy", 0.99)],
+        );
+        let unmeasured_t4 = missing(&t, "u-t4", "mistral-4", &[("quality", 0.99)]);
+        let failed_and_missing = missing(
+            &t,
+            "f-t3",
+            "glm-5.3-flash",
+            &[("quality", 0.99), ("accuracy", 0.1)],
+        );
+        let d = decide(
+            &t,
+            &Registry::example(),
+            &[],
+            &[
+                unmeasured_t4,
+                failed_and_missing,
+                measured_t4,
+                unmeasured_t3,
+                measured_t3,
+            ],
+            &Policy::default(),
+        );
+        assert_eq!(order(&d), vec!["m-t3", "m-t4"]);
+        let listed: Vec<(&str, Vec<&str>)> = d
+            .unmeasured
+            .iter()
+            .map(|u| {
+                (
+                    u.attempt_id.as_str(),
+                    u.missing_metrics.iter().map(String::as_str).collect(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            listed,
+            vec![
+                ("u-t3", vec!["completeness"]),
+                ("u-t4", vec!["accuracy", "completeness"]),
+            ]
+        );
+        let full_order: Vec<&str> = d
+            .ranking
+            .iter()
+            .map(|e| e.attempt_id.as_str())
+            .chain(d.unmeasured.iter().map(|u| u.attempt_id.as_str()))
+            .collect();
+        assert_eq!(full_order, vec!["m-t3", "m-t4", "u-t3", "u-t4"]);
+        assert_eq!(d.winner.as_ref().unwrap().attempt_id, "m-t3");
+        assert!(d.ranking.iter().all(|e| e.quality > 0.0));
+        let v = serde_json::to_value(&d).unwrap();
+        assert_eq!(v["unmeasured"][0]["attempt_id"], "u-t3");
+        assert_eq!(
+            v["unmeasured"][0]["missing_metrics"],
+            serde_json::json!(["completeness"])
+        );
+        assert!(v["unmeasured"][0].get("quality").is_none());
+        assert_eq!(d.record_sha256, record_sha256(&v));
+    }
+
+    #[test]
+    fn decide_unmeasured_alone_never_wins() {
+        let t = task_generate();
+        let u = missing(
+            &t,
+            "u-only",
+            "qwen-3.8-27b",
+            &[("quality", 1.0), ("accuracy", 1.0)],
+        );
+        let d = decide(&t, &Registry::example(), &[], &[u], &Policy::default());
+        assert!(d.winner.is_none());
+        assert!(d.ranking.is_empty());
+        assert_eq!(d.unmeasured.len(), 1);
+        assert_eq!(d.unmeasured[0].missing_metrics, vec!["completeness"]);
+    }
+
+    const ROUTING_DECISION_V1_WRITTEN_BEFORE_S22: &str = r#"{"decided_at":"2026-10-19T10:04:00Z","decision_id":"rd-0b0ec3829c360d96","family":"ticket.priority","ladder":["system_one","specialised","cheap_generalist","frontier"],"policy_sha256":"7f90ec4ef2b551d91b871a3ea41bb3e586158de67c11b9454c3c9912a0dd5976","ranking":[],"record_sha256":"00f4417fbe86d524bc5629292b00e320264e0653135ff445a7e3437dc3f7eba9","review":"strict","schema_version":"tier-drop.routing_decision/1","task_id":"ticket-4711","tiers":[{"detail":"in-force disqualification for this family","refs":["dq-ee013a5c5115529b"],"status":"disqualified","tier":"system_one"},{"detail":"no_provisioned_candidates: no specialised model serves shape `classify` for family `ticket.priority`","refs":[],"status":"skipped","tier":"specialised"},{"detail":"not_tried: no attempt was recorded for this tier","refs":[],"status":"skipped","tier":"cheap_generalist"},{"detail":"no_qos_qualified_candidates: glm-5.3 on zai: rights_forbid_remote (deployment `zai` is remote and send_remote is false); qwen-3.8-max on alibaba: rights_forbid_remote (deployment `alibaba` is remote and send_remote is false); mistral-4 on mistral: rights_forbid_remote (deployment `mistral` is remote and send_remote is false); kimi-k3 on moonshot: rights_forbid_remote (deployment `moonshot` is remote and send_remote is false); opus-5.5 on anthropic: rights_forbid_remote (deployment `anthropic` is remote and send_remote is false); gpt-6.1-sol on openai: rights_forbid_remote (deployment `openai` is remote and send_remote is false)","refs":[],"status":"skipped","tier":"frontier"},{"detail":"no_provisioned_candidates: no tailored model serves shape `classify` for family `ticket.priority`","refs":[],"status":"skipped","tier":"tailored"}],"winner":null}"#;
+
+    #[test]
+    fn decide_v1_record_already_written_still_parses() {
+        let v: serde_json::Value =
+            serde_json::from_str(ROUTING_DECISION_V1_WRITTEN_BEFORE_S22).unwrap();
+        assert_eq!(record_sha256(&v), v["record_sha256"]);
+        let d: RoutingDecision = serde_json::from_value(v.clone()).expect("a /1 record parses");
+        assert_eq!(d.schema_version, "tier-drop.routing_decision/1");
+        assert!(d.unmeasured.is_empty());
+        assert_eq!(serde_json::to_value(&d).unwrap(), v);
+        let mut unversioned = v.clone();
+        unversioned.as_object_mut().unwrap().remove("schema_version");
+        let d: RoutingDecision = serde_json::from_value(unversioned).unwrap();
+        assert_eq!(d.schema_version, "tier-drop.routing_decision/1");
+        let mut newer = v;
+        newer["schema_version"] = serde_json::json!("tier-drop.routing_decision/3");
+        let e = serde_json::from_value::<RoutingDecision>(newer).unwrap_err();
+        assert!(e.to_string().contains("tier-drop.routing_decision/3"), "{e}");
     }
 }

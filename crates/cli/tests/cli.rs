@@ -244,7 +244,7 @@ fn walkthrough_from_readme_runs_end_to_end() {
     assert_eq!(decisions.len(), 1);
     let stored: Value = serde_json::from_str(&decisions[0]).unwrap();
     assert!(!stored["winner"].is_null());
-    assert_eq!(stored["schema_version"], "tier-drop.routing_decision/1");
+    assert_eq!(stored["schema_version"], "tier-drop.routing_decision/2");
     assert_eq!(stored["record_sha256"].as_str().unwrap().len(), 64);
 
     let verify = stdout_json(output_of(&outputs, "tier-drop ledger verify"));
@@ -737,4 +737,107 @@ fn eval_split_and_summarise_append_sealed_records() {
         code(&run(dir, &["ledger", "verify", "--ledger", "ledger"], None)),
         0
     );
+}
+
+fn record_failing_on_items(dir: &Path, ledger: &str) -> Vec<Value> {
+    (0..5)
+        .map(|i| {
+            let attempt = serde_json::json!({
+                "attempt_id": format!("held-{i}"), "task_id": "ticket-4711", "family": "ticket.priority",
+                "tier": "system_one",
+                "candidate": { "kind": "single", "model_id": "jev", "reasoning_level": "none" },
+                "outcome": "answered", "metrics": { "quality": 0.1, "accuracy": 0.1, "completeness": 0.1 },
+                "judge": { "kind": "model", "ref": "a-judge" }, "cost_usd": 0.0, "latency_ms": 40,
+                "tokens": { "input": 10, "output": 1 },
+                "input_sha256": "6708cfa2dde6152d5035c74ab58c9e623324ec1abf2435431c2e4296a945e4ef",
+                "output_sha256": null,
+                "rights": { "process": true, "train": true, "send_remote": false, "export": true },
+                "eval_item_id": format!("i-{i}"),
+                "recorded_at": format!("2026-10-19T10:0{i}:00Z")
+            });
+            let file = format!("held-{i}.json");
+            std::fs::write(dir.join(&file), attempt.to_string()).unwrap();
+            let o = run(
+                dir,
+                &[
+                    "attempt",
+                    "record",
+                    "--ledger",
+                    ledger,
+                    "--task",
+                    "task.json",
+                    "--registry",
+                    "registry.json",
+                    "--policy",
+                    "policy.json",
+                ],
+                Some(&file),
+            );
+            assert_eq!(code(&o), 1, "{}", String::from_utf8_lossy(&o.stderr));
+            stdout_json(&o)["disqualification"].clone()
+        })
+        .collect()
+}
+
+fn split_into(dir: &Path, ledger: &str, fraction: f64) {
+    let items: Vec<Value> = (0..5)
+        .map(|i| {
+            serde_json::json!({ "item_id": format!("i-{i}"), "family": "ticket.priority",
+                "source_family": format!("source-{i}"), "input_sha256": "00",
+                "expected_sha256": null, "oracle": "exact" })
+        })
+        .collect();
+    std::fs::write(dir.join("items.json"), Value::Array(items).to_string()).unwrap();
+    let mut policy: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("policy.json")).unwrap()).unwrap();
+    policy["holdout"]["fraction"] = serde_json::json!(fraction);
+    std::fs::write(dir.join("split-policy.json"), policy.to_string()).unwrap();
+    let o = run(
+        dir,
+        &[
+            "eval",
+            "split",
+            "--items",
+            "items.json",
+            "--policy",
+            "split-policy.json",
+            "--ledger",
+            ledger,
+        ],
+        None,
+    );
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+}
+
+#[test]
+fn attempt_record_assesses_disqualification_on_the_ledgers_held_out_items_only() {
+    let tmp = TempDir::new("held-out");
+    let dir = tmp.path();
+    setup_files(dir);
+    let o = run(dir, &["policy", "default"], None);
+    let mut policy = stdout_json(&o);
+    assert_eq!(policy["schema_version"], "tier-drop.policy/2");
+    policy["disqualify"]["require_full_coverage"] = serde_json::json!(false);
+    std::fs::write(dir.join("policy.json"), policy.to_string()).unwrap();
+
+    let unsplit = record_failing_on_items(dir, "ledger-unsplit");
+    assert!(unsplit.iter().all(Value::is_null), "{unsplit:?}");
+    assert!(lines(&dir.join("ledger-unsplit/disqualifications.jsonl")).is_empty());
+
+    split_into(dir, "ledger-train", 0.0);
+    let train = record_failing_on_items(dir, "ledger-train");
+    assert!(train.iter().all(Value::is_null), "{train:?}");
+
+    split_into(dir, "ledger-held", 1.01);
+    let held = record_failing_on_items(dir, "ledger-held");
+    assert!(held[..4].iter().all(Value::is_null), "{held:?}");
+    let d = &held[4];
+    assert_eq!(d["reason"], "floors_not_met");
+    assert_eq!(d["schema_version"], "tier-drop.disqualification/2");
+    assert_eq!(d["held_out"]["n"], 5);
+    assert_eq!(d["held_out"]["passes"], 0);
+    assert_eq!(d["held_out"]["confidence"], 0.95);
+    assert_eq!(d["held_out"]["judge_kinds"]["model"], 5);
+    assert_eq!(lines(&dir.join("ledger-held/disqualifications.jsonl")).len(), 1);
+    let verify = run(dir, &["ledger", "verify", "--ledger", "ledger-held"], None);
+    assert_eq!(code(&verify), 0);
 }
