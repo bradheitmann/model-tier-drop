@@ -986,3 +986,288 @@ fn money_legacy_ledger_lines_stay_byte_for_byte_and_new_attempts_are_micro_usd()
     let verify = stdout_json(&run(dir, &["ledger", "verify", "--ledger", "ledger"], None));
     assert_eq!(verify["ok"], true);
 }
+
+const PRODUCED_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/disqualification-v2-produced.json"
+);
+const PRODUCED_FAMILY: &str = "code.fix";
+const PRODUCED_ID_PREFIX: &str = "code.fix";
+const PRODUCED_LAUNCHER_SLICE: &str = "s31";
+const PRODUCED_TIER: &str = "cheap_generalist";
+const PRODUCED_HELD_OUT_SOURCES: [&str; 5] = ["02", "03", "05", "09", "16"];
+const PRODUCED_TRAIN_SOURCES: [&str; 11] = [
+    "01", "04", "06", "07", "08", "10", "11", "12", "13", "14", "15",
+];
+const PRODUCED_INPUT_SHA256: &str =
+    "6708cfa2dde6152d5035c74ab58c9e623324ec1abf2435431c2e4296a945e4ef";
+
+fn produced_attempt_id(source: &str) -> String {
+    format!("{PRODUCED_ID_PREFIX}-att-{source}")
+}
+
+fn produced_recording_order() -> Vec<String> {
+    let mut order: Vec<String> = PRODUCED_HELD_OUT_SOURCES
+        .iter()
+        .map(|s| produced_attempt_id(s))
+        .collect();
+    order.reverse();
+    order
+}
+
+fn produce_disqualification_v2(dir: &Path) -> (String, Value) {
+    let o = run(dir, &["registry", "example"], None);
+    assert_eq!(code(&o), 0);
+    std::fs::write(dir.join("registry.json"), &o.stdout).unwrap();
+    let task = serde_json::json!({
+        "task_id": "code-fix-0001", "family": PRODUCED_FAMILY, "shape": "code",
+        "input_sha256": PRODUCED_INPUT_SHA256,
+        "rights": { "process": true, "train": true, "send_remote": false, "export": true },
+        "floors": [
+            { "metric": "quality", "min": 0.8 },
+            { "metric": "accuracy", "min": 0.9 },
+            { "metric": "completeness", "min": 0.9 }
+        ],
+        "qos": { "availability_min": 0.99, "p95_latency_max_ms": 60000, "error_rate_max": 0.02 },
+        "review": "strict", "metadata": {}, "created_at": "2026-10-19T09:00:00Z"
+    });
+    std::fs::write(dir.join("task.json"), task.to_string()).unwrap();
+
+    let items: Vec<Value> = PRODUCED_HELD_OUT_SOURCES
+        .iter()
+        .chain(PRODUCED_TRAIN_SOURCES.iter())
+        .map(|s| {
+            serde_json::json!({ "item_id": format!("{PRODUCED_ID_PREFIX}-item-{s}"),
+                "family": PRODUCED_FAMILY, "source_family": format!("{PRODUCED_ID_PREFIX}-source-{s}"),
+                "input_sha256": PRODUCED_INPUT_SHA256, "expected_sha256": null, "oracle": "exact" })
+        })
+        .collect();
+    std::fs::write(dir.join("items.json"), Value::Array(items).to_string()).unwrap();
+    let split = run(
+        dir,
+        &[
+            "eval",
+            "split",
+            "--items",
+            "items.json",
+            "--ledger",
+            "ledger",
+        ],
+        None,
+    );
+    assert_eq!(
+        code(&split),
+        0,
+        "{}",
+        String::from_utf8_lossy(&split.stdout)
+    );
+    let split = stdout_json(&split);
+    let held: Vec<String> = split["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["split"] == "holdout")
+        .map(|i| i["item_id"].as_str().unwrap().to_string())
+        .collect();
+    let expected_held: Vec<String> = PRODUCED_HELD_OUT_SOURCES
+        .iter()
+        .map(|s| format!("{PRODUCED_ID_PREFIX}-item-{s}"))
+        .collect();
+    assert_eq!(held, expected_held);
+
+    let levels = ["none", "thinking"];
+    let order = produced_recording_order();
+    let mut appended = Vec::new();
+    for (i, attempt_id) in order.iter().enumerate() {
+        let source = attempt_id.rsplit('-').next().unwrap();
+        let attempt = serde_json::json!({
+            "schema_version": "tier-drop.attempt/2",
+            "attempt_id": attempt_id, "task_id": "code-fix-0001", "family": PRODUCED_FAMILY,
+            "tier": PRODUCED_TIER,
+            "candidate": { "kind": "single", "model_id": "qwen-3.8-27b", "reasoning_level": levels[i % 2] },
+            "outcome": "answered",
+            "metrics": { "quality": 0.2, "accuracy": 0.1, "completeness": 0.3 },
+            "judge": { "kind": "deterministic", "ref": "unit-tests" },
+            "cost_micro_usd": null,
+            "cost_basis": { "kind": "wall_time", "wall_time_ms": 1200 + i as u64 },
+            "latency_ms": 1200 + i as u64,
+            "tokens": { "input": 900, "output": 240 },
+            "input_sha256": PRODUCED_INPUT_SHA256,
+            "output_sha256": null,
+            "rights": { "process": true, "train": true, "send_remote": false, "export": true },
+            "eval_item_id": format!("{PRODUCED_ID_PREFIX}-item-{source}"),
+            "recorded_at": format!("2026-10-19T10:0{i}:00Z")
+        });
+        let file = format!("{attempt_id}.json");
+        std::fs::write(dir.join(&file), attempt.to_string()).unwrap();
+        let o = run(dir, &RECORD, Some(&file));
+        assert_eq!(code(&o), 1, "{}", String::from_utf8_lossy(&o.stdout));
+        let out = stdout_json(&o);
+        assert_eq!(out["floor_result"]["passed"], false);
+        appended.push(out["disqualification"].clone());
+    }
+    assert!(appended[..4].iter().all(Value::is_null), "{appended:?}");
+    let verify = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
+    assert_eq!(code(&verify), 0);
+
+    let file = std::fs::read_to_string(dir.join("ledger/disqualifications.jsonl")).unwrap();
+    assert_eq!(file.lines().count(), 1);
+    (file, appended[4].clone())
+}
+
+fn write_canonical_json(value: &Value, out: &mut String) {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            out.push('{');
+            for (i, k) in keys.into_iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&serde_json::to_string(k).unwrap());
+                out.push(':');
+                write_canonical_json(&map[k], out);
+            }
+            out.push('}');
+        }
+        Value::Array(items) => {
+            out.push('[');
+            for (i, v) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_canonical_json(v, out);
+            }
+            out.push(']');
+        }
+        scalar => out.push_str(&serde_json::to_string(scalar).unwrap()),
+    }
+}
+
+fn canonical_line(value: &Value) -> String {
+    let mut out = String::new();
+    write_canonical_json(value, &mut out);
+    out.push('\n');
+    out
+}
+
+fn is_slice_id(s: &str) -> bool {
+    s.len() > 1 && s.starts_with('s') && s[1..].bytes().all(|b| b.is_ascii_digit())
+}
+
+fn published_disqualification_v2() -> (String, Value) {
+    let bytes = std::fs::read_to_string(PRODUCED_FIXTURE)
+        .unwrap_or_else(|e| panic!("{PRODUCED_FIXTURE} is not readable: {e}"));
+    let record: Value = serde_json::from_str(&bytes).unwrap();
+    (bytes, record)
+}
+
+#[test]
+fn produced_disqualification_v2_equals_the_published_fixture_byte_for_byte() {
+    let tmp = TempDir::new("dq-v2-produced");
+    let (produced, printed) = produce_disqualification_v2(tmp.path());
+    let published = std::fs::read_to_string(PRODUCED_FIXTURE).unwrap_or_else(|e| {
+        let out = Path::new(env!("CARGO_TARGET_TMPDIR")).join("disqualification-v2-produced.json");
+        std::fs::write(&out, &produced).unwrap();
+        panic!(
+            "{PRODUCED_FIXTURE} is not readable ({e}); the produced line is at {}",
+            out.display()
+        )
+    });
+    assert_eq!(produced, published);
+    assert_eq!(printed, serde_json::from_str::<Value>(&published).unwrap());
+}
+
+#[test]
+fn produced_and_published_disqualification_v2_have_the_v2_shape_and_held_out_counts() {
+    let tmp = TempDir::new("dq-v2-shape");
+    let (produced, _) = produce_disqualification_v2(tmp.path());
+    let produced: Value = serde_json::from_str(&produced).unwrap();
+    let (_, published) = published_disqualification_v2();
+    for d in [&produced, &published] {
+        assert_eq!(d["schema_version"], "tier-drop.disqualification/2");
+        assert_eq!(d["reason"], "floors_not_met");
+        assert_eq!(d["tier"], PRODUCED_TIER);
+        let held = d
+            .get("held_out")
+            .filter(|h| h.is_object())
+            .expect("held_out is present");
+        let attempts = PRODUCED_HELD_OUT_SOURCES.len() as u64;
+        assert_eq!(held["n"].as_u64(), Some(attempts));
+        assert_eq!(held["passes"].as_u64(), Some(0));
+        let kinds = &held["judge_kinds"];
+        let judged: u64 = ["deterministic", "model", "human"]
+            .iter()
+            .map(|k| kinds[*k].as_u64().unwrap())
+            .sum();
+        assert_eq!(judged, attempts);
+        assert_eq!(kinds["deterministic"].as_u64(), Some(attempts));
+        assert_eq!(d["evidence"].as_array().unwrap().len() as u64, attempts);
+    }
+}
+
+#[test]
+fn produced_and_published_disqualification_v2_family_is_an_activity_not_a_slice_id() {
+    let tmp = TempDir::new("dq-v2-family");
+    let (produced, _) = produce_disqualification_v2(tmp.path());
+    let produced: Value = serde_json::from_str(&produced).unwrap();
+    let (_, published) = published_disqualification_v2();
+    for d in [&produced, &published] {
+        let family = d["family"].as_str().unwrap();
+        assert_eq!(family, "code.fix");
+        assert!(!is_slice_id(family), "family `{family}` is a slice id");
+        assert_ne!(family, PRODUCED_LAUNCHER_SLICE);
+    }
+    assert!(is_slice_id(PRODUCED_LAUNCHER_SLICE));
+    assert!(!is_slice_id("s"));
+    assert!(!is_slice_id("s31a"));
+}
+
+#[test]
+fn published_disqualification_v2_digests_recompute_and_the_line_round_trips() {
+    let (bytes, d) = published_disqualification_v2();
+
+    let mut unsealed = d.clone();
+    unsealed.as_object_mut().unwrap().remove("record_sha256");
+    let mut canonical = String::new();
+    write_canonical_json(&unsealed, &mut canonical);
+    assert_eq!(
+        d["record_sha256"].as_str().unwrap(),
+        tier_drop_core::sha256_hex(canonical.as_bytes())
+    );
+
+    let mut evidence = produced_recording_order();
+    assert_ne!(evidence[0], {
+        let mut sorted = evidence.clone();
+        sorted.sort();
+        sorted[0].clone()
+    });
+    evidence.sort();
+    evidence.dedup();
+    let recorded: Vec<&str> = d["evidence"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e.as_str().unwrap())
+        .collect();
+    assert_eq!(recorded, evidence);
+    let material = format!(
+        "{}|{}|{}",
+        d["family"].as_str().unwrap(),
+        d["tier"].as_str().unwrap(),
+        evidence.join("|")
+    );
+    let digest = tier_drop_core::sha256_hex(material.as_bytes());
+    assert_eq!(
+        d["disqualification_id"].as_str().unwrap(),
+        format!("dq-{}", &digest[..16])
+    );
+
+    assert_eq!(canonical_line(&d), bytes);
+    let typed: tier_drop_core::Disqualification = serde_json::from_str(&bytes).unwrap();
+    assert_eq!(
+        canonical_line(&serde_json::to_value(&typed).unwrap()),
+        bytes
+    );
+}
