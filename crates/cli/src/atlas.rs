@@ -723,15 +723,21 @@ fn route_cost(route: &Route, stale: bool, issues: &mut Vec<Issue>) -> RouteCost 
         }
     };
     let cost = refuse_implied_zero(&route.id, cost, basis, stale, issues);
-    let is_free = resolve_fact(
-        &route.id,
-        "is_free",
-        route.is_free.as_ref(),
-        &route.known_sources,
-        stale,
-        issues,
-        read_bool,
-    );
+    let is_free = match route.is_free.as_ref() {
+        None if !cost.is_known() => Resolved::Unknown {
+            reason: "the export states no is_free for a route with no price".to_string(),
+            stale,
+        },
+        stated => resolve_fact(
+            &route.id,
+            "is_free",
+            stated,
+            &route.known_sources,
+            stale,
+            issues,
+            read_bool,
+        ),
+    };
     RouteCost {
         route_id: route.id.clone(),
         card_id: route.card.clone(),
