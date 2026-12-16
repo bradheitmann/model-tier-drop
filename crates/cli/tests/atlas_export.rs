@@ -12,13 +12,30 @@ use std::path::Path;
 use serde_json::{json, Value};
 use tier_drop_cli::atlas::{resolve, Cost, CostBasis, Export};
 
-const FIXTURE: &str = include_str!("fixtures/model-atlas-export-2026.11.17-7.json");
-const PINNED_SHA256: &str = "80b930ee2dc724cad613193ece7654a395da7802fc08cbfb267409460461efd5";
-const PINNED_VERSION: &str = "2026.11.17-7";
-const REPLACED_FIXTURE: &str = "model-atlas-export-2026.11.10-2.json";
+const FIXTURE: &str = include_str!("fixtures/model-atlas-export-2026.12.16-2.json");
+const PINNED_SHA256: &str = "10e8b0bafd5facdf51643e9eee84f6e57e8475d22592bddbf872028e20650f40";
+const PINNED_VERSION: &str = "2026.12.16-2";
+const REPLACED_FIXTURE: &str = "model-atlas-export-2026.11.17-7.json";
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-const CARD_IDS: [&str; 8] = [
+const CARD_IDS: [&str; 15] = [
+    "caveling-2-mini",
+    "deepseek-v4-flash",
+    "deepseek-v4-pro",
+    "deepseek-v4.1-flash",
+    "glm-5.3-flash",
+    "gpt-6.1-terra",
+    "holo4-35b-a3b",
+    "inkling-2-mini",
+    "mimo-v2.6-distill-qwen-9b",
+    "nvidia-nemotron-3.5-lightning-30b-a3b",
+    "qwen3.8-27b",
+    "qwen4-35b-a3b",
+    "tiel-coder-35b-a3b",
+    "xiaomi-mimo-v2.6-flash",
+    "xiaomi-mimo-v2.6-pro",
+];
+const S20_CARD_IDS: [&str; 8] = [
     "deepseek-v4-flash",
     "deepseek-v4-pro",
     "deepseek-v4.1-flash",
@@ -32,7 +49,7 @@ const FREE_ROUTE: &str = "route.openrouter.nvidia-nemotron-3-5-super-vl-free";
 const FREE_ROUTE_WITH_CARD: &str = "route.openrouter.nvidia-nemotron-3-5-super-vl";
 const LIST_ROUTE: &str = "route.deepseek.deepseek-flash";
 const LIST_ROUTE_CARD: &str = "deepseek-v4.1-flash";
-const NO_ROUTE_CARD: &str = "deepseek-v4-flash";
+const LOCAL_ONLY_FLASH_CARD: &str = "deepseek-v4-flash";
 const GLM_ROUTE: &str = "route.zai-coding-plan.glm-5-3-flash";
 const MIMO_PRO_CARD: &str = "xiaomi-mimo-v2.6-pro";
 const MIMO_PRO_ROUTE: &str = "route.openrouter.xiaomi-mimo-v2-6-pro";
@@ -108,13 +125,13 @@ fn atlas_fixture_matches_pinned_sha256() {
     assert_eq!(export.export_version, PINNED_VERSION);
     assert_eq!(
         export.cards().len(),
-        8,
-        "export 2026.11.17-7 holds eight cards"
+        15,
+        "export 2026.12.16-2 holds fifteen cards"
     );
     assert_eq!(
         export.routes().len(),
-        86,
-        "export 2026.11.17-7 carries eighty-six routes"
+        134,
+        "export 2026.12.16-2 carries one hundred and thirty-four routes"
     );
 
     assert_eq!(
@@ -124,8 +141,8 @@ fn atlas_fixture_matches_pinned_sha256() {
             .iter()
             .filter(|r| r["kind"] == json!("provider"))
             .count(),
-        11,
-        "export 2026.11.17-7 carries eleven providers"
+        18,
+        "export 2026.12.16-2 carries eighteen providers"
     );
 
     // This is the first pinned export whose producer marks records stale itself. The inventory is
@@ -134,18 +151,18 @@ fn atlas_fixture_matches_pinned_sha256() {
     let value = pinned_value();
     assert_eq!(
         stale_records_of_kind(&value, "provider"),
-        6,
-        "six of the eleven providers are stale"
+        11,
+        "eleven of the eighteen providers are stale"
     );
     assert_eq!(
         stale_records_of_kind(&value, "route"),
-        5,
-        "five of the eighty-six routes are stale"
+        86,
+        "eighty-six of the one hundred and thirty-four routes are stale"
     );
     assert_eq!(
         stale_records_of_kind(&value, "card"),
-        0,
-        "no card record is stale"
+        7,
+        "seven of the fifteen card records are stale"
     );
 
     // The re-pin replaced the previous fixture in one commit; the old bytes are not in the tree.
@@ -155,7 +172,7 @@ fn atlas_fixture_matches_pinned_sha256() {
         .join(REPLACED_FIXTURE);
     assert!(
         !old.exists(),
-        "the 2026.11.10-2 fixture must be removed with git rm, not kept beside the pin"
+        "the 2026.11.17-7 fixture must be removed with git rm, not kept beside the pin"
     );
 
     // One changed character of a fact value changes the digest, so the pin catches a hand edit.
@@ -177,6 +194,9 @@ fn atlas_every_card_resolves() {
         export.cards().len(),
         "the card list and the pinned export disagree"
     );
+    let mut exported: Vec<String> = export.cards().into_iter().map(|c| c.id).collect();
+    exported.sort();
+    assert_eq!(exported, CARD_IDS, "the card list is not the export's");
     for id in CARD_IDS {
         let card = export.card(id).unwrap_or_else(|| panic!("no card `{id}`"));
         let facts = resolve(&card, None);
@@ -213,8 +233,14 @@ fn atlas_every_card_resolves() {
                 facts.open_weight.is_known(),
                 "{id}: open_weight should be known"
             );
-            const OPEN_WEIGHT_SOURCE: &str = "src.models-dev-api";
-            assert_eq!(facts.open_weight.source(), Some(OPEN_WEIGHT_SOURCE));
+            let source = facts
+                .open_weight
+                .source()
+                .expect("a Known fact names its source");
+            assert!(export.known_sources().contains(source), "{id}: {source}");
+            if S20_CARD_IDS.contains(&id) {
+                assert_eq!(source, "src.models-dev-api");
+            }
         }
         // Every Unknown fact states model-atlas's reason rather than an invented value.
         for reason in [
@@ -318,16 +344,20 @@ fn atlas_qwen_route_cost_resolves() {
     );
     assert_eq!(cost.cost.source(), Some("src.openrouter-qwen-endpoints"));
 
-    // Read through the card: the route is matched by `route.card`, so it appears in the card's own
-    // route list and prices the card's single-route cost.
     let card = export
         .card(QWEN_CARD)
         .expect("the pinned export holds the card");
     let facts = resolve(&card, None);
-    assert_eq!(facts.routes.len(), 1, "{:?}", facts.routes);
-    assert_eq!(facts.routes[0].route_id, QWEN_ROUTE);
-    assert_eq!(facts.routes[0].cost_basis, CostBasis::List);
-    assert_eq!(facts.routes[0].is_free.value(), Some(&false));
+    assert_eq!(facts.routes.len(), 4, "{:?}", facts.routes);
+    let listed = facts
+        .routes
+        .iter()
+        .find(|r| r.route_id == QWEN_ROUTE)
+        .expect("the card's route list holds the route");
+    assert_eq!(listed.cost_basis, CostBasis::List);
+    assert_eq!(listed.is_free.value(), Some(&false));
+    let route = export.route(QWEN_ROUTE).unwrap();
+    let facts = resolve(&card, Some(&route));
     assert_eq!(facts.cost.value(), cost.cost.value());
     assert!(facts.issues.is_empty(), "{:?}", facts.issues);
 }
@@ -387,18 +417,21 @@ fn atlas_flash_route_belongs_to_v41() {
     assert_eq!(v41.routes[0].route_id, LIST_ROUTE);
     assert_eq!(v41.cost.value(), cost.cost.value());
 
-    // The old card has no route, so its cost is Unknown with "no route in export" -- never 0.
     let old = export
-        .card(NO_ROUTE_CARD)
-        .unwrap_or_else(|| panic!("no card `{NO_ROUTE_CARD}`"));
+        .card(LOCAL_ONLY_FLASH_CARD)
+        .unwrap_or_else(|| panic!("no card `{LOCAL_ONLY_FLASH_CARD}`"));
     let facts = resolve(&old, None);
-    assert!(facts.routes.is_empty(), "{:?}", facts.routes);
+    assert_eq!(facts.routes.len(), 1, "{:?}", facts.routes);
+    assert_eq!(facts.routes[0].route_id, "route.ds4.deepseek-v4-flash");
     assert_eq!(facts.cost.value(), None);
-    assert_eq!(facts.cost.reason(), Some("no route in export"));
+    assert_eq!(
+        facts.cost.reason(),
+        Some("local serving: no per-token price")
+    );
     let text = serde_json::to_string(&facts.cost).unwrap();
     assert!(
         !text.contains("0.0"),
-        "a card with no route is never zero: {text}"
+        "a card with an unpriced route is never zero: {text}"
     );
 }
 
@@ -525,9 +558,10 @@ fn atlas_mimo_pro_route_resolves() {
         record_stale(&value, MIMO_PRO_ROUTE),
         "the result's flag is the route record's flag"
     );
-    assert!(!facts.stale);
-    assert!(!facts.context_window.stale());
-    assert!(!facts.cost.stale());
+    assert!(record_stale(&value, MIMO_PRO_ROUTE));
+    assert!(facts.stale);
+    assert!(facts.context_window.stale());
+    assert!(facts.cost.stale());
 }
 
 /// S-17: this is the first pinned export whose producer marks records stale itself. A read
@@ -774,11 +808,11 @@ fn atlas_stale_record_keeps_flag() {
     assert_eq!(facts.open_weight.value(), Some(&true));
     // `stale: null` and an absent field both read as not stale.
     let null_stale = derived(|v| {
-        let i = record_index(v, "deepseek-v4-flash");
+        let i = record_index(v, "tiel-coder-35b-a3b");
         v["records"][i]["stale"] = Value::Null;
     });
-    assert!(!resolve(&null_stale.card("deepseek-v4-flash").unwrap(), None).stale);
-    assert!(!resolve(&pinned().card("deepseek-v4-flash").unwrap(), None).stale);
+    assert!(!resolve(&null_stale.card("tiel-coder-35b-a3b").unwrap(), None).stale);
+    assert!(!resolve(&pinned().card("tiel-coder-35b-a3b").unwrap(), None).stale);
 }
 
 #[test]
@@ -915,4 +949,197 @@ fn registry_example_atlas_refs_name_cards_at_the_pinned_export() {
         .map(|(model, card)| (model.to_string(), card.to_string()))
         .collect();
     assert_eq!(seen, expected);
+}
+
+const LOCAL_ROUTE_JOINS: [(&str, &str, &str, &str); 3] = [
+    (
+        "omlx-mbp",
+        "qwen3.8-27b-oq4e-mtp",
+        "route.omlx-mbp.qwen3-8-27b-oq4e-mtp",
+        "qwen3.8-27b",
+    ),
+    (
+        "omlx-mini",
+        "mini-qwen3.8-27b-oq4e-mtp",
+        "route.omlx-mini.mini-qwen3-8-27b-oq4e-mtp",
+        "qwen3.8-27b",
+    ),
+    (
+        "ds4",
+        "deepseek-v4-flash",
+        "route.ds4.deepseek-v4-flash",
+        "deepseek-v4-flash",
+    ),
+];
+
+fn routes_joined_on_wire_id(value: &Value, deployment_id: &str, wire_id: &str) -> Vec<String> {
+    let provider = format!("provider.{deployment_id}");
+    value["records"]
+        .as_array()
+        .expect("records is a list")
+        .iter()
+        .filter(|r| {
+            r["kind"] == json!("route")
+                && r["provider"] == json!(provider)
+                && r["provider_model_id"]["value"] == json!(wire_id)
+        })
+        .filter_map(|r| r["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+fn artifact_ids(value: &Value, card_id: &str) -> Vec<String> {
+    let card = &value["records"][record_index(value, card_id)];
+    card["artifacts"]
+        .as_array()
+        .map(|artifacts| {
+            artifacts
+                .iter()
+                .filter_map(|a| a["id"].as_str().map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+#[test]
+fn atlas_local_route_joins_on_provider_and_wire_id() {
+    let export = pinned();
+    let value = pinned_value();
+    let example: Value = serde_json::from_str(REGISTRY_EXAMPLE).expect("the example is JSON");
+    let local_deployments: Vec<&str> = example["deployments"]
+        .as_array()
+        .expect("the example has deployments")
+        .iter()
+        .filter(|d| d["locality"] == json!("local"))
+        .filter_map(|d| d["id"].as_str())
+        .collect();
+    assert_eq!(local_deployments, ["omlx-mbp", "omlx-mini", "ds4"]);
+
+    for (deployment, wire, route_id, card_id) in LOCAL_ROUTE_JOINS {
+        assert!(local_deployments.contains(&deployment), "{deployment}");
+        let joined = routes_joined_on_wire_id(&value, deployment, wire);
+        assert_eq!(
+            joined,
+            [route_id],
+            "{deployment}/{wire}: exactly one route joins on provider and wire id"
+        );
+        let route = export
+            .route(route_id)
+            .unwrap_or_else(|| panic!("no route `{route_id}`"));
+        assert_eq!(route.card.as_deref(), Some(card_id));
+        let facts = resolve(&export.card(card_id).unwrap(), Some(&route));
+        assert_eq!(facts.route_id.as_deref(), Some(route_id));
+        let stated = value["records"][record_index(&value, route_id)]["context_offered_tokens"]
+            ["value"]
+            .as_u64()
+            .expect("the route states a context");
+        assert_eq!(facts.context_window.value(), Some(&stated));
+        assert_eq!(
+            facts.context_window.source(),
+            Some("src.fleet-models-config")
+        );
+        assert_eq!(facts.cost.value(), None, "local serving states no price");
+        assert!(facts
+            .cost
+            .reason()
+            .is_some_and(|r| r.contains("local serving: no per-token price")));
+    }
+
+    let artifacts = artifact_ids(&value, "qwen3.8-27b");
+    assert_eq!(artifacts, ["qwen3.8-27b-oq4e-mtp"]);
+    assert!(
+        routes_joined_on_wire_id(&value, "omlx-mini", &artifacts[0]).is_empty(),
+        "an artifacts[].id that is no route's wire id joins nothing"
+    );
+    assert!(
+        routes_joined_on_wire_id(&value, "omlx-mbp", "mini-qwen3.8-27b-oq4e-mtp").is_empty(),
+        "a wire id served by another deployment joins nothing"
+    );
+}
+
+#[test]
+fn atlas_records_the_export_marks_stale_read_stale() {
+    let export = pinned();
+    let value = pinned_value();
+
+    let stale_cards: Vec<String> = export
+        .cards()
+        .into_iter()
+        .map(|c| c.id)
+        .filter(|id| record_stale(&value, id))
+        .collect();
+    assert_eq!(stale_cards.len(), 7, "{stale_cards:?}");
+    for id in &stale_cards {
+        let card = export.card(id).unwrap();
+        assert!(card.is_stale(), "{id}: the parsed card is stale");
+        let facts = resolve(&card, None);
+        assert!(facts.stale, "{id}: the resolved read is stale");
+        assert!(facts.open_weight.stale(), "{id}");
+        assert!(facts.context_window.stale(), "{id}");
+        assert!(facts.lineage.maker.stale(), "{id}");
+    }
+
+    let stale_routes: Vec<String> = export
+        .routes()
+        .into_iter()
+        .map(|r| r.id)
+        .filter(|id| record_stale(&value, id))
+        .collect();
+    assert_eq!(stale_routes.len(), 86);
+    for id in &stale_routes {
+        let (cost, _) = export.route_cost(id).unwrap();
+        assert!(cost.stale, "{id}: the route cost is stale");
+        assert!(cost.cost.stale(), "{id}");
+    }
+
+    let current_route = "route.omlx-mbp.tiel-coder-35b-a3b-oq4e-mtp";
+    assert!(!record_stale(&value, current_route));
+    assert!(!record_stale(&value, "tiel-coder-35b-a3b"));
+    let route = export.route(current_route).unwrap();
+    assert!(!route.is_stale());
+    let facts = resolve(&export.card("tiel-coder-35b-a3b").unwrap(), Some(&route));
+    assert!(
+        !facts.stale,
+        "a current card read through a current route is fresh"
+    );
+    assert!(!facts.context_window.stale());
+    assert!(!facts.cost.stale());
+}
+
+#[test]
+fn atlas_absent_is_free_is_missing_only_on_a_priced_route() {
+    let export = pinned();
+    let value = pinned_value();
+
+    for (_, _, route_id, _) in LOCAL_ROUTE_JOINS {
+        let record = &value["records"][record_index(&value, route_id)];
+        assert!(
+            record.get("is_free").is_none(),
+            "{route_id}: states is_free"
+        );
+        let (cost, issues) = export.route_cost(route_id).unwrap();
+        assert!(issues.is_empty(), "{route_id}: {issues:?}");
+        assert_eq!(cost.cost_basis, CostBasis::Actual);
+        assert_eq!(cost.cost.value(), None);
+        assert_eq!(cost.is_free.value(), None);
+        assert!(cost
+            .is_free
+            .reason()
+            .is_some_and(|r| r.contains("states no is_free")));
+    }
+
+    let priced = derived(|v| {
+        let i = record_index(v, LIST_ROUTE);
+        v["records"][i]
+            .as_object_mut()
+            .expect("a route is an object")
+            .remove("is_free");
+    });
+    let (cost, issues) = priced.route_cost(LIST_ROUTE).unwrap();
+    assert!(cost.cost.is_known());
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "atlas_fact_missing" && i.message.contains("is_free")),
+        "{issues:?}"
+    );
 }
