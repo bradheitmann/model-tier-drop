@@ -69,7 +69,7 @@ These are measurements over a stated window, not targets or vendor claims. Compu
 | `reasoning_levels` | Levels the plan tries, in order. `["none"]` when the model has no levels. Never empty. |
 | `shapes` | Task shapes it serves. Empty (`[]`) means any shape, which suits generalists. A tier-1 model must list its shapes explicitly, and only `classify`, `choose`, `route`, `yes_no`. |
 | `families` | Families it serves. Empty means any family. Required non-empty for `specialised` and `tailored`. |
-| `cost` | `input_usd_per_mtok`, `output_usd_per_mtok`. Used to order candidates. Never negative. |
+| `cost` | `{ "input_micro_usd_per_mtok": N, "output_micro_usd_per_mtok": N }`: micro-USD per million tokens as integers (1 USD = 1000000, so 0.435 USD per Mtok is 435000), or `null` when the model is unpriced, as a model on your own equipment is. A missing price is never read as free: an unpriced model orders after every priced one. A `tier-drop.registry/1` registry states `input_usd_per_mtok` and `output_usd_per_mtok` as USD floats; they are read as micro-USD rounded half to even, and a `/1` price of exactly 0.0 on a local deployment is read as unpriced. |
 | `speed` | `output_tokens_per_second`, `median_latency_ms`; either may be null. |
 | `context_window` | Tokens. |
 | `atlas_ref` | Optional. The model-atlas card this model is, as `model-atlas:<card>@<export_version>`: `<card>` is a lower-case slug (`[a-z0-9][a-z0-9.-]*`) and `<export_version>` is `YYYY.MM.DD-N`, for example `model-atlas:qwen3.8-27b@2026.11.17-7`. Leave it out when no card is known; never guess one. Only a `tier-drop.registry/2` registry may carry it (a `/1` registry that does is refused with `atlas_ref_requires_registry_v2`), and any other value is refused with `atlas_ref_malformed`. |

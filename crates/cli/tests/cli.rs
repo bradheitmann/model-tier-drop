@@ -244,7 +244,7 @@ fn walkthrough_from_readme_runs_end_to_end() {
     assert_eq!(decisions.len(), 1);
     let stored: Value = serde_json::from_str(&decisions[0]).unwrap();
     assert!(!stored["winner"].is_null());
-    assert_eq!(stored["schema_version"], "tier-drop.routing_decision/2");
+    assert_eq!(stored["schema_version"], "tier-drop.routing_decision/3");
     assert_eq!(stored["record_sha256"].as_str().unwrap().len(), 64);
 
     let verify = stdout_json(output_of(&outputs, "tier-drop ledger verify"));
@@ -844,4 +844,145 @@ fn attempt_record_assesses_disqualification_on_the_ledgers_held_out_items_only()
     );
     let verify = run(dir, &["ledger", "verify", "--ledger", "ledger-held"], None);
     assert_eq!(code(&verify), 0);
+}
+
+fn legacy_attempt_line(dir: &Path, id: &str, model: &str, cost_usd: f64) -> String {
+    let mut v: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("attempt-1.json")).unwrap())
+            .unwrap();
+    v["attempt_id"] = Value::String(id.into());
+    v["candidate"]["model_id"] = Value::String(model.into());
+    v["cost_usd"] = serde_json::json!(cost_usd);
+    v["schema_version"] = Value::String("tier-drop.attempt/1".into());
+    v["recorded_at"] = Value::String("2026-10-19T10:00:00Z".into());
+    let hash = tier_drop_core::record_sha256(&v);
+    v["record_sha256"] = Value::String(hash);
+    format!("{}\n", tier_drop_core::canonical_json(&v))
+}
+
+#[test]
+fn money_legacy_ledger_lines_stay_byte_for_byte_and_new_attempts_are_micro_usd() {
+    let tmp = TempDir::new("money");
+    let dir = tmp.path();
+    setup_files(dir);
+    let legacy = legacy_attempt_line(dir, "a-legacy-local", "jev", 0.0)
+        + &legacy_attempt_line(dir, "b-legacy-priced", "laya", 0.25);
+    std::fs::create_dir_all(dir.join("ledger")).unwrap();
+    std::fs::write(dir.join("ledger/attempts.jsonl"), &legacy).unwrap();
+
+    let mut new: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("attempt-1.json")).unwrap())
+            .unwrap();
+    new.as_object_mut().unwrap().remove("cost_usd");
+    new["attempt_id"] = Value::String("c-new-local".into());
+    new["schema_version"] = Value::String("tier-drop.attempt/2".into());
+    new["cost_micro_usd"] = Value::Null;
+    new["cost_basis"] = serde_json::json!({ "kind": "wall_time", "wall_time_ms": 42 });
+    std::fs::write(dir.join("new.json"), new.to_string()).unwrap();
+    let o = run(dir, &RECORD, Some("new.json"));
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+
+    let mut from_readme_shape = new.clone();
+    from_readme_shape["attempt_id"] = Value::String("d-readme-shape".into());
+    from_readme_shape
+        .as_object_mut()
+        .unwrap()
+        .remove("schema_version");
+    from_readme_shape
+        .as_object_mut()
+        .unwrap()
+        .remove("cost_micro_usd");
+    from_readme_shape
+        .as_object_mut()
+        .unwrap()
+        .remove("cost_basis");
+    from_readme_shape["cost_usd"] = serde_json::json!(0.0);
+    std::fs::write(dir.join("readme.json"), from_readme_shape.to_string()).unwrap();
+    let o = run(dir, &RECORD, Some("readme.json"));
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+
+    let stored = lines(&dir.join("ledger/attempts.jsonl"));
+    assert_eq!(stored.len(), 4);
+    assert_eq!(format!("{}\n{}\n", stored[0], stored[1]), legacy);
+    let written: Value = serde_json::from_str(&stored[3]).unwrap();
+    assert_eq!(written["schema_version"], "tier-drop.attempt/2");
+    assert!(written["cost_micro_usd"].is_null());
+    assert!(written.get("cost_usd").is_none());
+    let basis: Value = serde_json::from_str(&stored[2]).unwrap();
+    assert_eq!(
+        basis["cost_basis"],
+        serde_json::json!({ "kind": "wall_time", "wall_time_ms": 42 })
+    );
+
+    let mut bad = new.clone();
+    bad["attempt_id"] = Value::String("e-bad".into());
+    bad.as_object_mut().unwrap().remove("cost_micro_usd");
+    std::fs::write(dir.join("bad.json"), bad.to_string()).unwrap();
+    let o = run(dir, &RECORD, Some("bad.json"));
+    assert_eq!(code(&o), 1);
+    assert_eq!(stdout_json(&o)["error"]["code"], "invalid_attempt");
+    let mut tariff = new.clone();
+    tariff["attempt_id"] = Value::String("f-tariff".into());
+    tariff["cost_basis"] = serde_json::json!({ "kind": "tariff" });
+    std::fs::write(dir.join("tariff.json"), tariff.to_string()).unwrap();
+    let o = run(dir, &RECORD, Some("tariff.json"));
+    assert_eq!(code(&o), 1);
+    assert!(String::from_utf8_lossy(&o.stdout).contains("tariff_basis_without_cost"));
+    assert_eq!(lines(&dir.join("ledger/attempts.jsonl")).len(), 4);
+
+    let decision = stdout_json(&run(
+        dir,
+        &[
+            "decide",
+            "--task",
+            "task.json",
+            "--registry",
+            "registry.json",
+            "--ledger",
+            "ledger",
+        ],
+        None,
+    ));
+    assert_eq!(decision["schema_version"], "tier-drop.routing_decision/3");
+    let ranked: Vec<&str> = decision["ranking"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["attempt_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        ranked,
+        vec![
+            "b-legacy-priced",
+            "a-legacy-local",
+            "c-new-local",
+            "d-readme-shape"
+        ]
+    );
+    assert_eq!(decision["ranking"][0]["cost_micro_usd"], 250_000);
+    assert_eq!(decision["winner"]["attempt_id"], "b-legacy-priced");
+    assert_eq!(
+        decision["unpriced"],
+        serde_json::json!(["a-legacy-local", "c-new-local", "d-readme-shape"])
+    );
+
+    let exported = run(
+        dir,
+        &[
+            "dataset",
+            "export",
+            "--ledger",
+            "ledger",
+            "--purpose",
+            "train",
+        ],
+        None,
+    );
+    assert_eq!(code(&exported), 0);
+    let exported = String::from_utf8_lossy(&exported.stdout).to_string();
+    assert!(exported.starts_with(&legacy));
+    assert_eq!(exported.lines().count(), 4);
+
+    let verify = stdout_json(&run(dir, &["ledger", "verify", "--ledger", "ledger"], None));
+    assert_eq!(verify["ok"], true);
 }

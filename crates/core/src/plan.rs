@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::attempt::Attempt;
 use crate::candidate::{Candidate, ModelRef};
 use crate::disqualification::Disqualification;
+use crate::money::priced_first;
 use crate::policy::Policy;
 use crate::qos::{qos_gate, QosGateResult};
 use crate::registry::{Locality, Model, Registry};
@@ -199,9 +200,8 @@ fn by_cost<'r>(models: &[&'r Model], registry: &Registry) -> Vec<&'r Model> {
     let index = |m: &Model| registry.models.iter().position(|x| x.id == m.id);
     let mut sorted = models.to_vec();
     sorted.sort_by(|a, b| {
-        a.cost
-            .key()
-            .total_cmp(&b.cost.key())
+        priced_first(a.cost_key())
+            .cmp(&priced_first(b.cost_key()))
             .then_with(|| index(a).cmp(&index(b)))
     });
     sorted
@@ -416,6 +416,7 @@ mod tests {
     use crate::attempt::Outcome;
     use crate::disqualification::DisqualificationReason;
     use crate::disqualification::DISQUALIFICATION_SCHEMA_VERSION;
+    use crate::registry::Cost;
     use crate::testutil::{attempt, bad, single, task_classify, task_generate, task_invoice};
 
     fn dq(family: &str, tier: Tier, as_of: &str, id: &str) -> Disqualification {
@@ -542,7 +543,8 @@ mod tests {
         match &cands[0] {
             Candidate::Panel { members, judge } => {
                 assert_eq!(members.len(), 3);
-                assert_eq!(members[0].model_id, "qwen-3.8-27b");
+                assert_eq!(members[0].model_id, "glm-5.3-flash");
+                assert_eq!(members[2].model_id, "qwen-3.8-27b");
                 for m in members {
                     assert_eq!(r.model(&m.model_id).unwrap().tier, Tier::CheapGeneralist);
                 }
@@ -724,8 +726,10 @@ mod tests {
         let mut r = Registry::example();
         let gpt = r.models.iter_mut().find(|m| m.id == "gpt-6.1-sol").unwrap();
         assert!(!gpt.open_weight);
-        gpt.cost.input_usd_per_mtok = 0.01;
-        gpt.cost.output_usd_per_mtok = 0.01;
+        gpt.cost = Some(Cost {
+            input_micro_usd_per_mtok: 10_000,
+            output_micro_usd_per_mtok: 10_000,
+        });
         let t = task_generate();
         let dqs = vec![dq(&t.family, Tier::CheapGeneralist, "2026-10-19", "dq-t3")];
         (r, t, dqs)
@@ -738,7 +742,7 @@ mod tests {
         assert_eq!(try_parts(&p).0, Tier::Frontier);
         let ids = first_ids(&p);
         assert!(
-            r.model("glm-5.3").unwrap().cost.key() > r.model("gpt-6.1-sol").unwrap().cost.key()
+            r.model("glm-5.3").unwrap().cost_key() > r.model("gpt-6.1-sol").unwrap().cost_key()
         );
         assert!(pos(&ids, "glm-5.3") < pos(&ids, "gpt-6.1-sol"));
         // every open-weight single comes before every closed-weight single
@@ -775,8 +779,10 @@ mod tests {
             .iter_mut()
             .find(|m| m.id == "qwen-3.8-27b")
             .unwrap();
-        q.cost.input_usd_per_mtok = 10.0;
-        q.cost.output_usd_per_mtok = 10.0;
+        q.cost = Some(Cost {
+            input_micro_usd_per_mtok: 10_000_000,
+            output_micro_usd_per_mtok: 10_000_000,
+        });
         let t = task_generate();
         for id in ["qwen-3.8-27b", "glm-5.3-flash", "deepseek-4.1-flash"] {
             assert!(r.model(id).unwrap().open_weight);

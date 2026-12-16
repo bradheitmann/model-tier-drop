@@ -1,12 +1,13 @@
 //! `decide`: the routing record for a task, with the per-tier status, ranking and winner.
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::attempt::{check_floors, Attempt, FloorResult, Outcome};
 use crate::candidate::Candidate;
 use crate::canonical::{accepted_schema_version, seal, short_id};
 use crate::disqualification::Disqualification;
+use crate::money::{declared, priced_first, read_cost};
 use crate::plan::{in_force_ids, ladder, structural_skip, tiers_considered};
 use crate::policy::Policy;
 use crate::qos::qos_gate;
@@ -43,15 +44,37 @@ pub struct TierRecord {
 }
 
 /// The winner's score.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Score {
     /// Mean of the required-floor metrics.
     pub quality: f64,
-    /// Cost in USD.
-    pub cost_usd: f64,
+    pub cost_micro_usd: Option<u64>,
     /// Latency in milliseconds.
     pub latency_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScoreWire {
+    quality: f64,
+    #[serde(default)]
+    cost_usd: Option<f64>,
+    #[serde(default, deserialize_with = "declared")]
+    cost_micro_usd: Option<Option<u64>>,
+    latency_ms: u64,
+}
+
+impl<'de> Deserialize<'de> for Score {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Score, D::Error> {
+        let w = ScoreWire::deserialize(deserializer)?;
+        Ok(Score {
+            quality: w.quality,
+            cost_micro_usd: read_cost(w.cost_micro_usd, w.cost_usd, "score")
+                .map_err(serde::de::Error::custom)?,
+            latency_ms: w.latency_ms,
+        })
+    }
 }
 
 /// The winning candidate and its evidence.
@@ -69,7 +92,7 @@ pub struct Winner {
 }
 
 /// One qualified attempt in the ranking.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RankEntry {
     /// What was tried.
@@ -78,26 +101,82 @@ pub struct RankEntry {
     pub attempt_id: String,
     /// Mean of the required-floor metrics.
     pub quality: f64,
-    /// Cost in USD.
-    pub cost_usd: f64,
+    pub cost_micro_usd: Option<u64>,
     /// Latency in milliseconds.
     pub latency_ms: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RankEntryWire {
+    candidate: Candidate,
+    attempt_id: String,
+    quality: f64,
+    #[serde(default)]
+    cost_usd: Option<f64>,
+    #[serde(default, deserialize_with = "declared")]
+    cost_micro_usd: Option<Option<u64>>,
+    latency_ms: u64,
+}
+
+impl<'de> Deserialize<'de> for RankEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<RankEntry, D::Error> {
+        let w = RankEntryWire::deserialize(deserializer)?;
+        let owner = format!("ranking entry {}", w.attempt_id);
+        Ok(RankEntry {
+            cost_micro_usd: read_cost(w.cost_micro_usd, w.cost_usd, &owner)
+                .map_err(serde::de::Error::custom)?,
+            candidate: w.candidate,
+            attempt_id: w.attempt_id,
+            quality: w.quality,
+            latency_ms: w.latency_ms,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct UnmeasuredEntry {
     pub candidate: Candidate,
     pub attempt_id: String,
     pub missing_metrics: Vec<String>,
-    pub cost_usd: f64,
+    pub cost_micro_usd: Option<u64>,
     pub latency_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct UnmeasuredEntryWire {
+    candidate: Candidate,
+    attempt_id: String,
+    missing_metrics: Vec<String>,
+    #[serde(default)]
+    cost_usd: Option<f64>,
+    #[serde(default, deserialize_with = "declared")]
+    cost_micro_usd: Option<Option<u64>>,
+    latency_ms: u64,
+}
+
+impl<'de> Deserialize<'de> for UnmeasuredEntry {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<UnmeasuredEntry, D::Error> {
+        let w = UnmeasuredEntryWire::deserialize(deserializer)?;
+        let owner = format!("unmeasured entry {}", w.attempt_id);
+        Ok(UnmeasuredEntry {
+            cost_micro_usd: read_cost(w.cost_micro_usd, w.cost_usd, &owner)
+                .map_err(serde::de::Error::custom)?,
+            candidate: w.candidate,
+            attempt_id: w.attempt_id,
+            missing_metrics: w.missing_metrics,
+            latency_ms: w.latency_ms,
+        })
+    }
 }
 
 pub const ROUTING_DECISION_V1: &str = "tier-drop.routing_decision/1";
 pub const ROUTING_DECISION_V2: &str = "tier-drop.routing_decision/2";
+pub const ROUTING_DECISION_V3: &str = "tier-drop.routing_decision/3";
 /// Schema version written on every `RoutingDecision` record.
-pub const ROUTING_DECISION_SCHEMA_VERSION: &str = ROUTING_DECISION_V2;
+pub const ROUTING_DECISION_SCHEMA_VERSION: &str = ROUTING_DECISION_V3;
 
 fn default_routing_decision_schema_version() -> String {
     ROUTING_DECISION_V1.to_string()
@@ -106,7 +185,14 @@ fn default_routing_decision_schema_version() -> String {
 fn accepted_routing_decision_version<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
-    accepted_schema_version(deserializer, &[ROUTING_DECISION_V1, ROUTING_DECISION_V2])
+    accepted_schema_version(
+        deserializer,
+        &[
+            ROUTING_DECISION_V1,
+            ROUTING_DECISION_V2,
+            ROUTING_DECISION_V3,
+        ],
+    )
 }
 
 /// The routing record left behind every task.
@@ -135,6 +221,8 @@ pub struct RoutingDecision {
     pub ranking: Vec<RankEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unmeasured: Vec<UnmeasuredEntry>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unpriced: Vec<String>,
     /// The task's review profile.
     pub review: Review,
     /// `record_sha256` of the policy used.
@@ -188,7 +276,7 @@ fn rank(mut rest: Vec<RankEntry>, policy: &Policy) -> Vec<RankEntry> {
     let tie = |a: &RankEntry, b: &RankEntry| {
         b.quality
             .total_cmp(&a.quality)
-            .then(a.cost_usd.total_cmp(&b.cost_usd))
+            .then(priced_first(a.cost_micro_usd).cmp(&priced_first(b.cost_micro_usd)))
             .then(a.attempt_id.cmp(&b.attempt_id))
     };
     let mut out = Vec::with_capacity(rest.len());
@@ -198,12 +286,16 @@ fn rank(mut rest: Vec<RankEntry>, policy: &Policy) -> Vec<RankEntry> {
         let cheapest = rest
             .iter()
             .filter(|e| in_q(e))
-            .map(|e| e.cost_usd)
-            .fold(f64::MAX, f64::min);
-        let limit = cheapest * (1.0 + policy.cost_band);
-        let (mut group, keep): (Vec<RankEntry>, Vec<RankEntry>) = rest
-            .into_iter()
-            .partition(|e| in_q(e) && e.cost_usd <= limit);
+            .filter_map(|e| e.cost_micro_usd)
+            .min();
+        let (mut group, keep): (Vec<RankEntry>, Vec<RankEntry>) = match cheapest {
+            Some(cheapest) => {
+                let limit = cheapest as f64 * (1.0 + policy.cost_band);
+                rest.into_iter()
+                    .partition(|e| in_q(e) && e.cost_micro_usd.is_some_and(|c| c as f64 <= limit))
+            }
+            None => rest.into_iter().partition(|e| in_q(e)),
+        };
         group.sort_by(|a, b| a.latency_ms.cmp(&b.latency_ms).then_with(|| tie(a, b)));
         out.extend(group);
         rest = keep;
@@ -225,10 +317,12 @@ pub fn decide(
 ) -> RoutingDecision {
     let lad = ladder(task, registry, policy);
     let gate = qos_gate(registry, task, policy);
-    let mine: Vec<&Attempt> = attempts
+    let resolved: Vec<Attempt> = attempts
         .iter()
         .filter(|a| a.task_id == task.task_id)
+        .map(|a| a.resolved(registry))
         .collect();
+    let mine: Vec<&Attempt> = resolved.iter().collect();
     // decision: an attempt's tier is its candidate's tier in the registry, falling back to
     // the tier recorded on the attempt when the model is not in the registry.
     let tier_of = |a: &Attempt| a.candidate.tier(registry).unwrap_or(a.tier);
@@ -251,7 +345,7 @@ pub fn decide(
                     candidate: a.candidate.clone(),
                     attempt_id: a.attempt_id.clone(),
                     quality,
-                    cost_usd: a.cost_usd,
+                    cost_micro_usd: a.cost_micro_usd,
                     latency_ms: a.latency_ms,
                 },
             )),
@@ -261,7 +355,7 @@ pub fn decide(
                     candidate: a.candidate.clone(),
                     attempt_id: a.attempt_id.clone(),
                     missing_metrics,
-                    cost_usd: a.cost_usd,
+                    cost_micro_usd: a.cost_micro_usd,
                     latency_ms: a.latency_ms,
                 },
             )),
@@ -283,7 +377,7 @@ pub fn decide(
     unmeasured.sort_by(|(ta, a), (tb, b)| {
         (position(*ta), *ta)
             .cmp(&(position(*tb), *tb))
-            .then(a.cost_usd.total_cmp(&b.cost_usd))
+            .then(priced_first(a.cost_micro_usd).cmp(&priced_first(b.cost_micro_usd)))
             .then(a.latency_ms.cmp(&b.latency_ms))
             .then(a.attempt_id.cmp(&b.attempt_id))
     });
@@ -302,7 +396,7 @@ pub fn decide(
                 floor_result: check_floors(task, a, policy),
                 score: Score {
                     quality: e.quality,
-                    cost_usd: e.cost_usd,
+                    cost_micro_usd: e.cost_micro_usd,
                     latency_ms: e.latency_ms,
                 },
             })
@@ -364,6 +458,18 @@ pub fn decide(
         }
     }
 
+    let unpriced: Vec<String> = ranking
+        .iter()
+        .map(|(_, e)| (&e.attempt_id, e.cost_micro_usd))
+        .chain(
+            unmeasured
+                .iter()
+                .map(|(_, u)| (&u.attempt_id, u.cost_micro_usd)),
+        )
+        .filter(|(_, cost)| cost.is_none())
+        .map(|(id, _)| id.clone())
+        .collect();
+
     let mut ids: Vec<&str> = mine.iter().map(|a| a.attempt_id.as_str()).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -383,6 +489,7 @@ pub fn decide(
         winner,
         ranking: ranking.into_iter().map(|(_, e)| e).collect(),
         unmeasured: unmeasured.into_iter().map(|(_, u)| u).collect(),
+        unpriced,
         review: task.review.clone(),
         policy_sha256: seal(policy),
         decided_at,
@@ -399,7 +506,7 @@ mod tests {
     use crate::disqualification::DisqualificationReason;
     use crate::testutil::{attempt, bad, good, single, split_for, task_classify, task_generate};
 
-    fn scored(t: &Task, id: &str, model: &str, q: f64, cost: f64, latency: u64) -> Attempt {
+    fn scored(t: &Task, id: &str, model: &str, q: f64, cost: u64, latency: u64) -> Attempt {
         let mut a = attempt(
             t,
             id,
@@ -407,7 +514,7 @@ mod tests {
             Outcome::Answered,
             &[("quality", q), ("accuracy", q), ("completeness", q)],
         );
-        a.cost_usd = cost;
+        a.cost_micro_usd = Some(cost);
         a.latency_ms = latency;
         a
     }
@@ -419,8 +526,8 @@ mod tests {
     #[test]
     fn decide_within_quality_band_ranks_by_cost() {
         let t = task_generate();
-        let a = scored(&t, "a-dear", "glm-5.3-flash", 0.95, 0.010, 100);
-        let b = scored(&t, "b-cheap", "qwen-3.8-27b", 0.94, 0.002, 900);
+        let a = scored(&t, "a-dear", "glm-5.3-flash", 0.95, 10_000, 100);
+        let b = scored(&t, "b-cheap", "qwen-3.8-27b", 0.94, 2_000, 900);
         let d = decide(&t, &Registry::example(), &[], &[a, b], &Policy::default());
         assert_eq!(order(&d), vec!["b-cheap", "a-dear"]);
         assert_eq!(d.winner.as_ref().unwrap().attempt_id, "b-cheap");
@@ -429,8 +536,8 @@ mod tests {
     #[test]
     fn decide_within_both_bands_ranks_by_latency() {
         let t = task_generate();
-        let a = scored(&t, "a-slow", "qwen-3.8-27b", 0.95, 0.0100, 900);
-        let b = scored(&t, "b-fast", "glm-5.3-flash", 0.94, 0.0105, 200);
+        let a = scored(&t, "a-slow", "qwen-3.8-27b", 0.95, 10_000, 900);
+        let b = scored(&t, "b-fast", "glm-5.3-flash", 0.94, 10_500, 200);
         let d = decide(&t, &Registry::example(), &[], &[a, b], &Policy::default());
         assert_eq!(order(&d), vec!["b-fast", "a-slow"]);
     }
@@ -438,8 +545,8 @@ mod tests {
     #[test]
     fn decide_outside_quality_band_higher_quality_wins_despite_cost() {
         let t = task_generate();
-        let a = scored(&t, "a-best", "glm-5.3-flash", 0.99, 0.050, 900);
-        let b = scored(&t, "b-cheap", "qwen-3.8-27b", 0.92, 0.001, 100);
+        let a = scored(&t, "a-best", "glm-5.3-flash", 0.99, 50_000, 900);
+        let b = scored(&t, "b-cheap", "qwen-3.8-27b", 0.92, 1_000, 100);
         let d = decide(&t, &Registry::example(), &[], &[a, b], &Policy::default());
         assert_eq!(order(&d), vec!["a-best", "b-cheap"]);
     }
@@ -448,9 +555,9 @@ mod tests {
     fn decide_below_floor_never_ranks_above_one_that_clears_it() {
         let t = task_generate();
         // cheaper, faster and higher on two metrics, but completeness misses the floor
-        let mut below = scored(&t, "below", "qwen-3.8-27b", 0.99, 0.0001, 10);
+        let mut below = scored(&t, "below", "qwen-3.8-27b", 0.99, 100, 10);
         below.metrics.insert("completeness".into(), 0.5);
-        let clears = scored(&t, "clears", "glm-5.3-flash", 0.91, 0.5, 5000);
+        let clears = scored(&t, "clears", "glm-5.3-flash", 0.91, 500_000, 5000);
         let d = decide(
             &t,
             &Registry::example(),
@@ -466,8 +573,8 @@ mod tests {
     #[test]
     fn decide_winner_comes_from_lowest_ladder_tier_with_a_qualified_attempt() {
         let t = task_generate();
-        let cheap = scored(&t, "t3", "qwen-3.8-27b", 0.91, 0.010, 900);
-        let frontier = scored(&t, "t4", "mistral-4", 0.99, 0.001, 100);
+        let cheap = scored(&t, "t3", "qwen-3.8-27b", 0.91, 10_000, 900);
+        let frontier = scored(&t, "t4", "mistral-4", 0.99, 1_000, 100);
         let d = decide(
             &t,
             &Registry::example(),
@@ -563,7 +670,7 @@ mod tests {
             Outcome::Answered,
             good(),
         );
-        ok.cost_usd = 0.001;
+        ok.cost_micro_usd = Some(1_000);
         let d = decide(&t, &r, std::slice::from_ref(&dq), &[ok], &p);
         assert!(d.winner.is_none());
     }
@@ -583,11 +690,11 @@ mod tests {
     #[test]
     fn decide_record_carries_schema_version_inside_the_hash() {
         let t = task_generate();
-        let a = scored(&t, "a1", "qwen-3.8-27b", 0.95, 0.001, 100);
+        let a = scored(&t, "a1", "qwen-3.8-27b", 0.95, 1_000, 100);
         let d = decide(&t, &Registry::example(), &[], &[a], &Policy::default());
-        assert_eq!(d.schema_version, "tier-drop.routing_decision/2");
+        assert_eq!(d.schema_version, "tier-drop.routing_decision/3");
         let mut v = serde_json::to_value(&d).unwrap();
-        assert_eq!(v["schema_version"], "tier-drop.routing_decision/2");
+        assert_eq!(v["schema_version"], "tier-drop.routing_decision/3");
         assert_eq!(d.record_sha256, record_sha256(&v));
         v["schema_version"] = serde_json::json!("other");
         assert_ne!(d.record_sha256, record_sha256(&v));
@@ -595,7 +702,7 @@ mod tests {
 
     fn missing(t: &Task, id: &str, model: &str, metrics: &[(&str, f64)]) -> Attempt {
         let mut a = attempt(t, id, single(model, "none"), Outcome::Answered, metrics);
-        a.cost_usd = 0.0001;
+        a.cost_micro_usd = Some(100);
         a.latency_ms = 10;
         a
     }
@@ -603,8 +710,8 @@ mod tests {
     #[test]
     fn decide_unmeasured_attempt_ranks_after_every_measured_one_and_never_scores_zero() {
         let t = task_generate();
-        let measured_t3 = scored(&t, "m-t3", "qwen-3.8-27b", 0.91, 0.010, 900);
-        let measured_t4 = scored(&t, "m-t4", "mistral-4", 0.92, 0.020, 900);
+        let measured_t3 = scored(&t, "m-t3", "qwen-3.8-27b", 0.91, 10_000, 900);
+        let measured_t4 = scored(&t, "m-t4", "mistral-4", 0.92, 20_000, 900);
         let unmeasured_t3 = missing(
             &t,
             "u-t3",
@@ -703,10 +810,10 @@ mod tests {
         let d: RoutingDecision = serde_json::from_value(unversioned).unwrap();
         assert_eq!(d.schema_version, "tier-drop.routing_decision/1");
         let mut newer = v;
-        newer["schema_version"] = serde_json::json!("tier-drop.routing_decision/3");
+        newer["schema_version"] = serde_json::json!("tier-drop.routing_decision/4");
         let e = serde_json::from_value::<RoutingDecision>(newer).unwrap_err();
         assert!(
-            e.to_string().contains("tier-drop.routing_decision/3"),
+            e.to_string().contains("tier-drop.routing_decision/4"),
             "{e}"
         );
     }

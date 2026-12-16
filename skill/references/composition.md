@@ -26,7 +26,7 @@ The plan builds the panel from the cheapest QoS-qualified models of the tier, at
 
 When to use: singles of the tier fail in different, uncorrelated ways. Selection or agreement then recovers quality the singles miss alone. A panel rarely helps when every member fails on the same inputs.
 
-How to record: one attempt with the panel candidate. `cost_usd` is the sum of every member call and the judge call. `latency_ms` is wall time from first request to the judge's answer. Score the final output against the floors as for a single.
+How to record: one attempt with the panel candidate. `cost_micro_usd` (integer micro-USD, 1 USD = 1000000) is the sum of every member call and the judge call. `latency_ms` is wall time from first request to the judge's answer. Score the final output against the floors as for a single.
 
 ## Cascade with audited pass-through
 
@@ -41,7 +41,7 @@ How to execute: the first model (the cheapest single of the tier) answers. A sam
 
 When to use: high-volume work where the first model is usually right. The audits measure how often it is wrong and correct the sampled cases.
 
-How to record: one attempt per input, with the cascade candidate. When the input was audited, the attempt's metrics come from scoring the audited output, and `cost_usd` includes the auditor call. When it was not audited, score the passed-through output with the task's judge as usual. The pass-through is audited in aggregate: the audited attempts in the ledger measure the error rate of the unaudited ones, and that rate is evidence for or against the tier.
+How to record: one attempt per input, with the cascade candidate. When the input was audited, the attempt's metrics come from scoring the audited output, and `cost_micro_usd` includes the auditor call. When it was not audited, score the passed-through output with the task's judge as usual. The pass-through is audited in aggregate: the audited attempts in the ledger measure the error rate of the unaudited ones, and that rate is evidence for or against the tier.
 
 ## Draft for the next tier
 
@@ -55,7 +55,7 @@ How to execute: the drafter (the cheapest single of the tier) produces a full dr
 
 When to use: the tier gets structure, coverage or format right but misses precision that a stronger model can add at a fraction of the cost of writing from scratch.
 
-How to record: one attempt with the draft candidate. `cost_usd` is drafter plus finisher. Score the finisher's output. If the draft wins, the routing record shows the tier under test as `selected` and names the finisher in the candidate, so the next-tier spend is visible.
+How to record: one attempt with the draft candidate. `cost_micro_usd` is drafter plus finisher. Score the finisher's output. If the draft wins, the routing record shows the tier under test as `selected` and names the finisher in the candidate, so the next-tier spend is visible.
 
 ## Embedding helpers
 
@@ -66,7 +66,7 @@ Embedding models are not a tier and are never candidates. `validate_registry` re
 - clustering: grouping inputs into source families for held-out splits;
 - routing features: signals a tier-1 router uses to choose among fixed routes.
 
-How to record: there is no separate record. Add the embedding cost to the attempt's `cost_usd` and its time to `latency_ms`. Embedding models are listed under `embeddings` in the registry with `id`, `deployment_id`, `dimensions` and `notes`. A remote embedding deployment is subject to the same `send_remote` right as any model.
+How to record: there is no separate record. Add the embedding cost to the attempt's `cost_micro_usd` and its time to `latency_ms`. Embedding models are listed under `embeddings` in the registry with `id`, `deployment_id`, `dimensions` and `notes`. A remote embedding deployment is subject to the same `send_remote` right as any model.
 
 ## What a composition does not change
 

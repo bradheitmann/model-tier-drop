@@ -28,6 +28,7 @@ pub mod canonical;
 pub mod decision;
 pub mod disqualification;
 pub mod eval;
+pub mod money;
 pub mod plan;
 pub mod policy;
 pub mod qos;
@@ -45,11 +46,11 @@ pub use adjacent::ADJACENT_MOVES_SCHEMA_VERSION;
 pub use adjacent::{
     adjacent, AdjacentMoves, FromModel, Move, MoveKind, PassedOver, PassedOverReason,
 };
-pub use attempt::ATTEMPT_SCHEMA_VERSION;
 pub use attempt::{
-    check_floors, validate_attempt, Attempt, FloorFailure, FloorResult, Judge, JudgeKind, Outcome,
-    Tokens,
+    check_floors, validate_attempt, Attempt, CostBasis, FloorFailure, FloorResult, Judge,
+    JudgeKind, Outcome, Tokens,
 };
+pub use attempt::{ATTEMPT_SCHEMA_VERSION, ATTEMPT_V1, ATTEMPT_V2};
 pub use candidate::{Candidate, ModelRef};
 pub use canonical::{canonical_json, record_sha256, sha256_hex};
 pub use decision::ROUTING_DECISION_SCHEMA_VERSION;
@@ -65,6 +66,7 @@ pub use eval::{
     split_holdout, summarise_eval, EvalItem, EvalRun, EvalSplit, Oracle, Split, SplitItem,
 };
 pub use eval::{EVAL_RUN_SCHEMA_VERSION, EVAL_SPLIT_SCHEMA_VERSION};
+pub use money::micro_usd_from_usd;
 pub use plan::{ladder, plan_next, Plan, SkipReason, SkippedTier};
 pub use policy::{
     CascadePolicy, Confidence, DisqualifyPolicy, HoldoutPolicy, PanelPolicy, Policy,

@@ -103,7 +103,8 @@ pub fn attempt(
             kind: JudgeKind::Deterministic,
             reference: "exact-match".into(),
         },
-        cost_usd: 0.001,
+        cost_micro_usd: Some(1_000),
+        cost_basis: None,
         latency_ms: 500,
         tokens: Tokens {
             input: 100,

@@ -1,0 +1,45 @@
+{
+  "done_sha256": "7fd7911082aaef077d5f92533d3249d5371ed07c108721df91a64c5b429c0d99",
+  "entries": [
+    {
+      "evidence_sha256": "eb44f514d7605b887c1203603137926df3c39861ca17e4ebf5de0682d7346078",
+      "proof": "1",
+      "recorded_utc": "2026-12-16T07:45:23Z",
+      "run_id": "mtdqa-grok-s23-attempt1"
+    },
+    {
+      "evidence_sha256": "eb44f514d7605b887c1203603137926df3c39861ca17e4ebf5de0682d7346078",
+      "proof": "2",
+      "recorded_utc": "2026-12-16T07:45:23Z",
+      "run_id": "mtdqa-grok-s23-attempt1"
+    },
+    {
+      "evidence_sha256": "eb44f514d7605b887c1203603137926df3c39861ca17e4ebf5de0682d7346078",
+      "proof": "3",
+      "recorded_utc": "2026-12-16T07:45:23Z",
+      "run_id": "mtdqa-grok-s23-attempt1"
+    },
+    {
+      "evidence_sha256": "eb44f514d7605b887c1203603137926df3c39861ca17e4ebf5de0682d7346078",
+      "proof": "4",
+      "recorded_utc": "2026-12-16T07:45:23Z",
+      "run_id": "mtdqa-grok-s23-attempt1"
+    },
+    {
+      "evidence_sha256": "eb44f514d7605b887c1203603137926df3c39861ca17e4ebf5de0682d7346078",
+      "proof": "5",
+      "recorded_utc": "2026-12-16T07:45:23Z",
+      "run_id": "mtdqa-grok-s23-attempt1"
+    },
+    {
+      "evidence_sha256": "eb44f514d7605b887c1203603137926df3c39861ca17e4ebf5de0682d7346078",
+      "proof": "6",
+      "recorded_utc": "2026-12-16T07:45:23Z",
+      "run_id": "mtdqa-grok-s23-attempt1"
+    }
+  ],
+  "head": "c5b6638870d7039a6d4bd4050140638567dd77f8",
+  "manifest_sha256": "85ed7e4c57ccf4a717643a2278373bd9a865c6a9ddeb647d67c2117cffe350b0",
+  "schema_version": "charter.reopen/1",
+  "slice": "s23"
+}

@@ -3,11 +3,12 @@
 use std::collections::BTreeMap;
 
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::candidate::Candidate;
+use crate::money::{declared, micro_usd_from_usd, read_cost};
 use crate::policy::Policy;
-use crate::registry::{Issue, Registry};
+use crate::registry::{Issue, Locality, Registry};
 use crate::rights::Rights;
 use crate::task::{Floor, Task};
 use crate::tier::Tier;
@@ -59,19 +60,40 @@ pub struct Tokens {
     pub output: u64,
 }
 
+pub const ATTEMPT_V1: &str = "tier-drop.attempt/1";
+pub const ATTEMPT_V2: &str = "tier-drop.attempt/2";
 /// Schema version written on every `Attempt` record.
-pub const ATTEMPT_SCHEMA_VERSION: &str = "tier-drop.attempt/1";
+pub const ATTEMPT_SCHEMA_VERSION: &str = ATTEMPT_V2;
 
 fn default_attempt_schema_version() -> String {
     ATTEMPT_SCHEMA_VERSION.to_string()
 }
 
+fn write_current_version<S: Serializer>(version: &str, serializer: S) -> Result<S::Ok, S::Error> {
+    if version == ATTEMPT_SCHEMA_VERSION {
+        serializer.serialize_str(version)
+    } else {
+        Err(serde::ser::Error::custom(format!(
+            "an attempt read as {version} is written only after `resolved` upgrades it to {ATTEMPT_SCHEMA_VERSION}"
+        )))
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CostBasis {
+    Tariff {},
+    WallTime { wall_time_ms: u64 },
+}
+
 /// One recorded try of a candidate on a task.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Attempt {
-    /// Record schema version; defaults to `tier-drop.attempt/1` when omitted on input.
-    #[serde(default = "default_attempt_schema_version")]
+    #[serde(
+        default = "default_attempt_schema_version",
+        serialize_with = "write_current_version"
+    )]
     pub schema_version: String,
     /// Caller-supplied attempt id.
     pub attempt_id: String,
@@ -89,8 +111,9 @@ pub struct Attempt {
     pub metrics: BTreeMap<String, f64>,
     /// Who scored it.
     pub judge: Judge,
-    /// Cost in USD.
-    pub cost_usd: f64,
+    pub cost_micro_usd: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cost_basis: Option<CostBasis>,
     /// Wall-clock latency in milliseconds, measured by the harness.
     pub latency_ms: u64,
     /// Token counts.
@@ -110,6 +133,127 @@ pub struct Attempt {
     // fills it before writing to the ledger.
     #[serde(default)]
     pub record_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttemptWire {
+    #[serde(default)]
+    schema_version: Option<String>,
+    attempt_id: String,
+    task_id: String,
+    family: String,
+    tier: Tier,
+    candidate: Candidate,
+    outcome: Outcome,
+    metrics: BTreeMap<String, f64>,
+    judge: Judge,
+    #[serde(default)]
+    cost_usd: Option<f64>,
+    #[serde(default, deserialize_with = "declared")]
+    cost_micro_usd: Option<Option<u64>>,
+    #[serde(default)]
+    cost_basis: Option<CostBasis>,
+    latency_ms: u64,
+    tokens: Tokens,
+    input_sha256: String,
+    output_sha256: Option<String>,
+    rights: Rights,
+    eval_item_id: Option<String>,
+    recorded_at: String,
+    #[serde(default)]
+    record_sha256: String,
+}
+
+impl AttemptWire {
+    fn into_attempt(self) -> Result<Attempt, String> {
+        let owner = format!("attempt {}", self.attempt_id);
+        let version = match self.schema_version.as_deref() {
+            Some(v) if v == ATTEMPT_V1 || v == ATTEMPT_V2 => v,
+            Some(other) => {
+                return Err(format!(
+                    "schema_version `{other}` is not accepted; this build reads {ATTEMPT_V1} and {ATTEMPT_V2}; a newer version needs a newer tier-drop"
+                ))
+            }
+            None if self.cost_micro_usd.is_some() => ATTEMPT_V2,
+            None => ATTEMPT_V1,
+        };
+        let cost_micro_usd = if version == ATTEMPT_V1 {
+            if self.cost_micro_usd.is_some() || self.cost_basis.is_some() {
+                return Err(format!(
+                    "{owner} is {ATTEMPT_V1}, which carries `cost_usd` only; label it {ATTEMPT_V2} to use `cost_micro_usd` or `cost_basis`"
+                ));
+            }
+            let usd = self.cost_usd.ok_or_else(|| {
+                format!("{owner} states no cost; {ATTEMPT_V1} needs `cost_usd`, {ATTEMPT_V2} needs `cost_micro_usd` (null when unpriced)")
+            })?;
+            if usd == 0.0 {
+                None
+            } else {
+                Some(micro_usd_from_usd(usd).map_err(|e| format!("{owner}: {e}"))?)
+            }
+        } else {
+            if self.cost_usd.is_some() {
+                return Err(format!(
+                    "{owner} is {ATTEMPT_V2}, which carries `cost_micro_usd`, not `cost_usd`"
+                ));
+            }
+            read_cost(self.cost_micro_usd, None, &owner)?
+        };
+        Ok(Attempt {
+            schema_version: version.to_string(),
+            attempt_id: self.attempt_id,
+            task_id: self.task_id,
+            family: self.family,
+            tier: self.tier,
+            candidate: self.candidate,
+            outcome: self.outcome,
+            metrics: self.metrics,
+            judge: self.judge,
+            cost_micro_usd,
+            cost_basis: self.cost_basis,
+            latency_ms: self.latency_ms,
+            tokens: self.tokens,
+            input_sha256: self.input_sha256,
+            output_sha256: self.output_sha256,
+            rights: self.rights,
+            eval_item_id: self.eval_item_id,
+            recorded_at: self.recorded_at,
+            record_sha256: self.record_sha256,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for Attempt {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Attempt, D::Error> {
+        AttemptWire::deserialize(deserializer)?
+            .into_attempt()
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+impl Attempt {
+    pub fn resolved(&self, registry: &Registry) -> Attempt {
+        let mut attempt = self.clone();
+        if attempt.schema_version == ATTEMPT_V1 {
+            attempt.schema_version = ATTEMPT_SCHEMA_VERSION.to_string();
+            if attempt.cost_micro_usd.is_none() && !self.runs_only_locally(registry) {
+                attempt.cost_micro_usd = Some(0);
+            }
+        }
+        attempt
+    }
+
+    fn runs_only_locally(&self, registry: &Registry) -> bool {
+        let ids = self.candidate.model_ids();
+        !ids.is_empty()
+            && ids.into_iter().all(|id| {
+                registry
+                    .model(id)
+                    .and_then(|m| registry.deployment(&m.deployment_id))
+                    .is_some_and(|d| d.locality == Locality::Local)
+            })
+    }
 }
 
 /// One floor an attempt did not clear.
@@ -225,6 +369,23 @@ pub fn validate_attempt(task: &Task, attempt: &Attempt, registry: &Registry) -> 
                 ),
             );
         }
+    }
+    match (attempt.cost_basis, attempt.cost_micro_usd) {
+        (Some(CostBasis::Tariff {}), None) => push(
+            "tariff_basis_without_cost",
+            format!(
+                "attempt {} names a tariff basis but states no cost",
+                attempt.attempt_id
+            ),
+        ),
+        (Some(CostBasis::WallTime { .. }), Some(_)) => push(
+            "wall_time_basis_with_cost",
+            format!(
+                "attempt {} names a wall-time basis, which is an unpriced run, but states a cost",
+                attempt.attempt_id
+            ),
+        ),
+        _ => {}
     }
     if attempt.recorded_at.as_str() < task.created_at.as_str() {
         push(
@@ -382,13 +543,13 @@ mod tests {
         let t = task_classify();
         let a = attempt(&t, "a1", single("jev", "none"), Outcome::Answered, good());
         let mut v = serde_json::to_value(&a).unwrap();
-        assert_eq!(v["schema_version"], "tier-drop.attempt/1");
+        assert_eq!(v["schema_version"], "tier-drop.attempt/2");
         v.as_object_mut().unwrap().remove("schema_version");
         let back: Attempt = serde_json::from_value(v).unwrap();
         assert_eq!(back.schema_version, ATTEMPT_SCHEMA_VERSION);
         assert_eq!(back, a);
         let reserialised = serde_json::to_value(&back).unwrap();
-        assert_eq!(reserialised["schema_version"], "tier-drop.attempt/1");
+        assert_eq!(reserialised["schema_version"], "tier-drop.attempt/2");
         let mut tv = serde_json::to_value(&t).unwrap();
         tv.as_object_mut().unwrap().remove("schema_version");
         let task: Task = serde_json::from_value(tv).unwrap();

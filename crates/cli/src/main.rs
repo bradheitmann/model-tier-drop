@@ -516,7 +516,7 @@ fn cmd_attempt_record(
     let registry = load_registry(registry)?;
     let task = load_task(task, &policy)?;
     let ledger = Ledger::new(ledger);
-    let attempt = read_attempt_stdin()?;
+    let attempt = read_attempt_stdin()?.resolved(&registry);
 
     let mut issues = validate_attempt(&task, &attempt, &registry);
     // decision: attempt ids are the evidence keys of disqualifications and decisions, so a
@@ -705,13 +705,16 @@ fn cmd_dataset_export(
     purpose: Purpose,
     family: Option<&str>,
 ) -> Result<Done, CliError> {
-    let attempts = Ledger::new(ledger).read::<Attempt>(Kind::Attempts)?;
     let mut out = String::new();
-    for a in dataset_filter(&attempts, purpose) {
-        if family.is_some_and(|f| f != a.family) {
+    for stored in Ledger::new(ledger).values(Kind::Attempts)? {
+        let a: Attempt = serde_json::from_value(stored.clone())
+            .map_err(|e| CliError::new("ledger_line_unreadable", format!("attempts.jsonl: {e}")))?;
+        if dataset_filter(std::slice::from_ref(&a), purpose).is_empty()
+            || family.is_some_and(|f| f != a.family)
+        {
             continue;
         }
-        out.push_str(&tier_drop_core::canonical_json(&to_value(a)?));
+        out.push_str(&tier_drop_core::canonical_json(&stored));
         out.push('\n');
     }
     Ok(Done::text(out))

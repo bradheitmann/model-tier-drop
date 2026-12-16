@@ -5,6 +5,7 @@ use std::collections::BTreeSet;
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::money::micro_usd_from_usd;
 use crate::task::{Task, TaskShape};
 use crate::tier::Tier;
 
@@ -64,13 +65,56 @@ pub struct Deployment {
 }
 
 /// Price of a model.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Cost {
-    /// USD per million input tokens.
-    pub input_usd_per_mtok: f64,
-    /// USD per million output tokens.
-    pub output_usd_per_mtok: f64,
+    pub input_micro_usd_per_mtok: u64,
+    pub output_micro_usd_per_mtok: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CostWire {
+    #[serde(default)]
+    input_micro_usd_per_mtok: Option<u64>,
+    #[serde(default)]
+    output_micro_usd_per_mtok: Option<u64>,
+    #[serde(default)]
+    input_usd_per_mtok: Option<f64>,
+    #[serde(default)]
+    output_usd_per_mtok: Option<f64>,
+}
+
+impl<'de> Deserialize<'de> for Cost {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Cost, D::Error> {
+        let wire = CostWire::deserialize(deserializer)?;
+        let invalid = |what: &str| {
+            serde::de::Error::custom(format!(
+                "cost {what}; state both `input_micro_usd_per_mtok` and `output_micro_usd_per_mtok` as integers, or leave the model's cost null when unpriced"
+            ))
+        };
+        match (
+            wire.input_micro_usd_per_mtok,
+            wire.output_micro_usd_per_mtok,
+            wire.input_usd_per_mtok,
+            wire.output_usd_per_mtok,
+        ) {
+            (Some(input), Some(output), None, None) => Ok(Cost {
+                input_micro_usd_per_mtok: input,
+                output_micro_usd_per_mtok: output,
+            }),
+            (None, None, Some(input), Some(output)) => Ok(Cost {
+                input_micro_usd_per_mtok: micro_usd_from_usd(input)
+                    .map_err(serde::de::Error::custom)?,
+                output_micro_usd_per_mtok: micro_usd_from_usd(output)
+                    .map_err(serde::de::Error::custom)?,
+            }),
+            (_, _, None, None) => Err(invalid("states only one of its two prices")),
+            _ => Err(invalid(
+                "mixes micro-USD and USD fields or states one price",
+            )),
+        }
+    }
 }
 
 impl Cost {
@@ -78,8 +122,9 @@ impl Cost {
     // decision: the contract orders by "cost" without naming a token mix; the sum of the
     // two prices is used, which ranks models the same way for any mix where both prices
     // move together and needs no per-task token estimate.
-    pub fn key(&self) -> f64 {
-        self.input_usd_per_mtok + self.output_usd_per_mtok
+    pub fn key(&self) -> u64 {
+        self.input_micro_usd_per_mtok
+            .saturating_add(self.output_micro_usd_per_mtok)
     }
 }
 
@@ -113,8 +158,7 @@ pub struct Model {
     pub shapes: Vec<TaskShape>,
     /// Task families bound; empty means any family (not allowed for tiers 2 and 5).
     pub families: Vec<String>,
-    /// Price.
-    pub cost: Cost,
+    pub cost: Option<Cost>,
     /// Speed.
     pub speed: Speed,
     /// Context window in tokens.
@@ -130,6 +174,10 @@ pub struct Model {
 }
 
 impl Model {
+    pub fn cost_key(&self) -> Option<u64> {
+        self.cost.as_ref().map(Cost::key)
+    }
+
     /// Whether the model can serve the task's shape and family.
     pub fn fits(&self, task: &Task) -> bool {
         self.fits_family(&task.family)
@@ -170,7 +218,7 @@ pub struct EmbeddingModel {
 }
 
 /// The registry (`tier-drop.registry/1` or `tier-drop.registry/2`; `/2` when any model carries `lineage`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
     /// `tier-drop.registry/2` when any model carries `lineage`, else `tier-drop.registry/1` or `/2`.
@@ -191,7 +239,55 @@ pub struct Registry {
     pub embeddings: Vec<EmbeddingModel>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RegistryWire {
+    schema_version: String,
+    as_of: String,
+    #[serde(default)]
+    notes: Option<String>,
+    deployments: Vec<Deployment>,
+    models: Vec<Model>,
+    embeddings: Vec<EmbeddingModel>,
+}
+
+impl<'de> Deserialize<'de> for Registry {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Registry, D::Error> {
+        let wire = RegistryWire::deserialize(deserializer)?;
+        let mut registry = Registry {
+            schema_version: wire.schema_version,
+            as_of: wire.as_of,
+            notes: wire.notes,
+            deployments: wire.deployments,
+            models: wire.models,
+            embeddings: wire.embeddings,
+        };
+        if registry.schema_version == REGISTRY_V1 {
+            registry.read_zero_local_tariffs_as_unpriced();
+        }
+        Ok(registry)
+    }
+}
+
 impl Registry {
+    fn read_zero_local_tariffs_as_unpriced(&mut self) {
+        let local: BTreeSet<String> = self
+            .deployments
+            .iter()
+            .filter(|d| d.locality == Locality::Local)
+            .map(|d| d.id.clone())
+            .collect();
+        for m in &mut self.models {
+            let free = Cost {
+                input_micro_usd_per_mtok: 0,
+                output_micro_usd_per_mtok: 0,
+            };
+            if local.contains(&m.deployment_id) && m.cost.as_ref() == Some(&free) {
+                m.cost = None;
+            }
+        }
+    }
+
     /// The embedded `registry/registry.example.json`.
     pub fn example() -> Registry {
         // The file is part of the crate and covered by a unit test, so parsing cannot fail at runtime.
@@ -363,13 +459,6 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
                     "model `{}` lists no reasoning levels (use [\"none\"])",
                     m.id
                 ),
-            ));
-        }
-        let c = &m.cost;
-        if !(c.input_usd_per_mtok >= 0.0 && c.output_usd_per_mtok >= 0.0) {
-            issues.push(issue(
-                "negative_cost",
-                format!("model `{}` has a negative or non-numeric cost", m.id),
             ));
         }
     }
@@ -777,19 +866,14 @@ mod tests {
     }
 
     #[test]
-    fn registry_rejects_duplicates_empty_levels_and_negative_cost() {
+    fn registry_rejects_duplicates_and_empty_levels() {
         let mut r = Registry::example();
         let dup = r.models[5].clone();
         r.models.push(dup);
         r.models[4].reasoning_levels.clear();
-        r.models[6].cost.output_usd_per_mtok = -1.0;
         assert_eq!(
             codes(&r),
-            vec![
-                "empty_reasoning_levels",
-                "negative_cost",
-                "duplicate_model_id"
-            ]
+            vec!["empty_reasoning_levels", "duplicate_model_id"]
         );
     }
 
