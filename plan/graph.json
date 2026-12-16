@@ -6554,7 +6554,19 @@
           "role": "supports"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-12: write scopes overlap at Cargo.lock, crates/cli; this slice lands after S-12.",
+            "S-13: write scopes overlap at crates/cli; this slice lands after S-13.",
+            "S-16: write scopes overlap at crates/cli; this slice lands after S-16.",
+            "S-17: write scopes overlap at crates/cli; this slice lands after S-17.",
+            "S-18: write scopes overlap at crates/cli; this slice lands after S-18.",
+            "S-19: write scopes overlap at README.md, crates/worker/README.md, crates/worker/src; this slice lands after S-19.",
+            "S-20: write scopes overlap at crates/cli; this slice lands after S-20."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-10",
@@ -6578,7 +6590,14 @@
           "S-06",
           "S-07",
           "S-08",
-          "S-09"
+          "S-09",
+          "S-12",
+          "S-13",
+          "S-16",
+          "S-17",
+          "S-18",
+          "S-19",
+          "S-20"
         ],
         "verifies": null,
         "objective": "Add the pure adjacent function to the core, the adjacent CLI command and MCP tool, the model lineage field and its value in the example registry, the skill section and the recompiled plan graph.",
@@ -7017,7 +7036,13 @@
           "role": "supports"
         }
       ],
-      "attributes": {},
+      "attributes": {
+        "dependency_reasons": {
+          "value": [
+            "S-19: write scopes overlap at crates/worker/README.md; this slice lands after S-19."
+          ]
+        }
+      },
       "requirement": null,
       "contract": {
         "id": "S-11",
@@ -7029,7 +7054,8 @@
           "R-35"
         ],
         "depends_on": [
-          "V-10"
+          "V-10",
+          "S-19"
         ],
         "verifies": null,
         "objective": "Deploy the Worker from the V-10-accepted S-10 tip and record the live checks, before S-10 merges to main.",
@@ -26032,6 +26058,150 @@
         {
           "source_id": "SRC-main-merge-log",
           "locator": "b6233d6 Merge branch 's19': pin the Worker build tool to worker-build@0.8.7, ending the red CI on main",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-12",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-12",
+      "rationale": "Lands after S-12 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: Cargo.lock, crates/cli.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-13",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-13",
+      "rationale": "Lands after S-13 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: crates/cli.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-16",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-16",
+      "rationale": "Lands after S-16 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: crates/cli.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-17",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-17",
+      "rationale": "Lands after S-17 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: crates/cli.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-18",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-18",
+      "rationale": "Lands after S-18 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: crates/cli.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-19",
+      "rationale": "Lands after S-19 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: README.md, crates/worker/README.md, crates/worker/src.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-10:S-20",
+      "edge_type": "r.requires_completion",
+      "from": "S-10",
+      "to": "S-20",
+      "rationale": "Lands after S-20 in the recorded order (S-10 landed with s14 after it); write scopes overlap at: crates/cli.",
+      "evidence": [
+        {
+          "source_id": "SRC-main-merge-log",
+          "locator": "ddb7e95 Merge s14: registry/2 and adjacent escalation moves",
+          "role": "supports"
+        }
+      ],
+      "lifecycle": "active",
+      "epistemic": "declared",
+      "authority": "delegated",
+      "qualifiers": {}
+    },
+    {
+      "id": "e:requires_completion:S-11:S-19",
+      "edge_type": "r.requires_completion",
+      "from": "S-11",
+      "to": "S-19",
+      "rationale": "Lands after S-19: the pin makes the Worker build, which S-11 deploys; write scopes overlap at: crates/worker/README.md.",
+      "evidence": [
+        {
+          "source_id": "SRC-plan-contracts",
+          "locator": "## S-19 Pin the Worker build tool — kind: implement — epic E3 (amendment 2026-11-17; main's CI has been red since 2026-11-12, and S-11 cannot build)",
           "role": "supports"
         }
       ],
