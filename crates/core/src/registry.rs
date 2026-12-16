@@ -502,10 +502,181 @@ mod tests {
             assert!(r.models.iter().any(|m| m.tier == t), "no {t:?} model");
         }
         assert_eq!(r.embeddings.len(), 2);
-        let text = REGISTRY_EXAMPLE_JSON.to_lowercase();
+        let text = example_text_outside_atlas_ref(REGISTRY_EXAMPLE_JSON);
         for banned in ["http", "://", "www.", "api_key", "apikey", "secret", "@"] {
             assert!(!text.contains(banned), "example contains `{banned}`");
         }
+    }
+
+    fn example_text_outside_atlas_ref(source: &str) -> String {
+        let mut v: serde_json::Value = serde_json::from_str(source).unwrap();
+        for m in v["models"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("atlas_ref");
+        }
+        v.to_string().to_lowercase()
+    }
+
+    #[test]
+    fn registry_example_ban_holds_outside_atlas_ref_and_catches_notes() {
+        let mut v: serde_json::Value = serde_json::from_str(REGISTRY_EXAMPLE_JSON).unwrap();
+        v["models"][5]["notes"] = serde_json::json!("see http example");
+        let text = example_text_outside_atlas_ref(&v.to_string());
+        assert!(text.contains("http"));
+        let mut v: serde_json::Value = serde_json::from_str(REGISTRY_EXAMPLE_JSON).unwrap();
+        v["models"][5]["atlas_ref"] =
+            serde_json::json!("model-atlas:deepseek-v4.1-flash@2026.11.17-7");
+        let text = example_text_outside_atlas_ref(&v.to_string());
+        for banned in ["http", "://", "www.", "api_key", "apikey", "secret", "@"] {
+            assert!(
+                !text.contains(banned),
+                "text outside atlas_ref has `{banned}`"
+            );
+        }
+    }
+
+    #[test]
+    fn registry_example_uses_llm_serve_deployment_ids() {
+        let r = Registry::example();
+        for old in ["local-mbp", "local-mini"] {
+            assert!(
+                r.deployment(old).is_none(),
+                "deployment `{old}` is still present"
+            );
+            assert!(
+                r.models.iter().all(|m| m.deployment_id != old)
+                    && r.embeddings.iter().all(|e| e.deployment_id != old),
+                "something still names `{old}`"
+            );
+        }
+        for id in ["omlx-mbp", "omlx-mini"] {
+            assert!(r.deployment(id).is_some(), "deployment `{id}` is missing");
+        }
+        let on = |id: &str| -> Vec<&str> {
+            r.models
+                .iter()
+                .filter(|m| m.deployment_id == id)
+                .map(|m| m.id.as_str())
+                .collect()
+        };
+        assert_eq!(on("omlx-mini"), vec!["jev", "laya", "scaledown"]);
+        assert_eq!(
+            on("omlx-mbp"),
+            vec![
+                "docling",
+                "qwen-ocr",
+                "qwen-3.8-27b",
+                "invoice-total-tailored"
+            ]
+        );
+    }
+
+    fn with_one_atlas_ref(version: &str, value: &str) -> Registry {
+        let mut v: serde_json::Value = serde_json::from_str(REGISTRY_EXAMPLE_JSON).unwrap();
+        v["schema_version"] = serde_json::json!(version);
+        for m in v["models"].as_array_mut().unwrap() {
+            let m = m.as_object_mut().unwrap();
+            m.remove("lineage");
+            m.remove("atlas_ref");
+        }
+        v["models"][5]["atlas_ref"] = serde_json::json!(value);
+        serde_json::from_value(v).unwrap()
+    }
+
+    #[test]
+    fn registry_atlas_ref_valid_form_on_v2_is_clean() {
+        for value in [
+            "model-atlas:deepseek-v4.1-flash@2026.11.17-7",
+            "model-atlas:qwen3.8-27b@2026.11.17-7",
+            "model-atlas:glm-5.3-flash@2026.12.01-12",
+            "model-atlas:0@2026.01.01-0",
+        ] {
+            let r = with_one_atlas_ref("tier-drop.registry/2", value);
+            assert_eq!(
+                serde_json::to_value(&r).unwrap()["models"][5]["atlas_ref"],
+                value
+            );
+            assert_eq!(validate_registry(&r), vec![], "{value}");
+        }
+    }
+
+    #[test]
+    fn registry_atlas_ref_malformed_names_the_model() {
+        for value in [
+            "",
+            "deepseek-v4.1-flash@2026.11.17-7",
+            "atlas:deepseek-v4.1-flash@2026.11.17-7",
+            "model-atlas:deepseek-v4.1-flash",
+            "model-atlas:DeepSeek-v4.1-flash@2026.11.17-7",
+            "model-atlas:@2026.11.17-7",
+            "model-atlas:-x@2026.11.17-7",
+            "model-atlas:.x@2026.11.17-7",
+            "model-atlas:x y@2026.11.17-7",
+            "model-atlas:x_y@2026.11.17-7",
+            "model-atlas:x@2026.11.17",
+            "model-atlas:x@2026.11.17-",
+            "model-atlas:x@2026-11-17-7",
+            "model-atlas:x@26.11.17-7",
+            "model-atlas:x@2026.1.17-7",
+            "model-atlas:x@2026.11.17-7a",
+            "model-atlas:x@2026.11.17-7@1",
+            "model-atlas:x@@2026.11.17-7",
+            " model-atlas:x@2026.11.17-7",
+            "model-atlas:x@2026.11.17-7 ",
+        ] {
+            let r = with_one_atlas_ref("tier-drop.registry/2", value);
+            let issues = validate_registry(&r);
+            assert_eq!(issues.len(), 1, "`{value}`: {issues:?}");
+            assert_eq!(issues[0].code, "atlas_ref_malformed", "`{value}`");
+            assert!(
+                issues[0].message.contains("deepseek-4.1-flash"),
+                "`{value}`: {}",
+                issues[0].message
+            );
+        }
+    }
+
+    #[test]
+    fn registry_v1_with_atlas_ref_names_v2() {
+        let r = with_one_atlas_ref(
+            "tier-drop.registry/1",
+            "model-atlas:deepseek-v4.1-flash@2026.11.17-7",
+        );
+        let issues = validate_registry(&r);
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert_eq!(issues[0].code, "atlas_ref_requires_registry_v2");
+        assert!(
+            issues[0].message.contains("tier-drop.registry/2"),
+            "{}",
+            issues[0].message
+        );
+    }
+
+    #[test]
+    fn registry_atlas_ref_is_optional_and_skipped_when_absent() {
+        let r = with_one_atlas_ref(
+            "tier-drop.registry/2",
+            "model-atlas:deepseek-v4.1-flash@2026.11.17-7",
+        );
+        let v = serde_json::to_value(&r).unwrap();
+        assert_eq!(
+            v["models"][5]["atlas_ref"],
+            "model-atlas:deepseek-v4.1-flash@2026.11.17-7"
+        );
+        assert!(v["models"][4].get("atlas_ref").is_none());
+        let mut v: serde_json::Value = serde_json::from_str(REGISTRY_EXAMPLE_JSON).unwrap();
+        for m in v["models"].as_array_mut().unwrap() {
+            m.as_object_mut().unwrap().remove("atlas_ref");
+        }
+        let r: Registry = serde_json::from_value(v).unwrap();
+        assert!(serde_json::to_value(&r).unwrap()["models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|m| m.get("atlas_ref").is_none()));
+        assert_eq!(validate_registry(&r), vec![]);
+        let schemas = crate::schemas();
+        let text = schemas["registry"].as_value().to_string();
+        assert!(text.contains("atlas_ref"));
     }
 
     #[test]
