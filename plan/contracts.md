@@ -343,3 +343,14 @@ Rollback: revert the merge commit on main.
 ## V-21 Verify registry/2 with atlas_ref — kind: verify — verifies S-21
 
 QA (different family, model and reasoning level from the author) reruns the S-21 checks on the frozen tip and applies mutants: (a) accept an `atlas_ref` without `@` (the malformed test fails); (b) accept `atlas_ref` on a /1 registry (the v2 test fails); (c) change one example `atlas_ref` to `@2026.11.10-2` (the pin-tie test fails); (d) put `http` in a model's notes (the ban test fails). QA also confirms that the s10 and s14 trees arrive unchanged: `git diff s14 <frozen head> -- crates/core/src/adjacent.rs` is empty.
+
+## S-22 Trustworthy disqualification — kind: implement — epic E1 (amendment 2026-12-15-trustworthy-disqualification)
+
+Requirements: R-04, R-14, R-15 (G1). Normative design: `plan/amendments/2026-12-15-trustworthy-disqualification.md`. Depends on: S-21 merged. Write prefixes: `crates/core/src/`, `crates/core/tests/`, `crates/cli/src/`, `crates/cli/tests/`, `crates/worker/src/`, `registry/policy.default.json`, `skill/references/` (the pages that state the threshold or the policy fields).
+Steps: 1. Tests first, each failing before the change: an attempt off the held-out side never counts; with only training-side attempts a tier failing every attempt is not disqualified; the Wilson bounds for 0 of 5 and 1 of 5 at 0.95 equal reference values to 1e-9; 0 of 5 disqualifies and 1 of 5 does not at `max_pass_rate` 0.5; `threshold_basis` is required in a /2 policy and read as a guess from /1; an attempt missing a floor metric ranks after every measured one and is listed as unmeasured; the record tallies judge kinds; a /1 disqualification record still parses. 2. Implement in the engine (pure: no I/O, clock or network). 3. Thread the split through the CLI and the Worker tool. 4. Update the default policy to /2.
+Checks: the root workspace gates and the Worker gates (as S-21) exit 0; the core stays pure; no comment line added in first-party code; `charter check --strict` exit 0; `gitleaks protect --staged --redact` exit 0; the CI run on the frozen head succeeds.
+Rollback: revert the merge commit on main.
+
+## V-22 Verify trustworthy disqualification — kind: verify — verifies S-22
+
+QA (different family, model and reasoning level from the author) reruns the S-22 checks on the frozen tip and applies mutants: (a) count every attempt regardless of split (the training-side test fails); (b) decide on the point estimate instead of the upper bound (the 1-of-5 test fails); (c) score a missing metric as 0.0 (the unmeasured test fails); (d) accept a /2 policy without `threshold_basis` (its test fails); (e) refuse a /1 disqualification record (the old-record test fails).
