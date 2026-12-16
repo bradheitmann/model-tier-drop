@@ -365,3 +365,24 @@ Rollback: revert the merge commit on main.
 ## V-23 Verify money as integer micro-USD — kind: verify — verifies S-23
 
 QA (different family, model and reasoning level from the author) reruns the S-23 checks on the frozen tip and applies mutants: (a) read an unpriced cost as 0 (the ranking test fails); (b) make one money field an `f64` again (the schema test fails); (c) round a `/1` float by truncation (the conversion test with a value that rounds differently fails); (d) refuse a `/1` attempt line (the old-record test fails).
+
+## S-24 Execution tiers in the registry (registry/3) — kind: implement — epic E2 (amendments 2026-12-16-routing-agent-proposed, 2026-12-16-routing-approved-build-2; interim, not protected)
+
+Requirements: R-60 (provisional). Normative design: `plan/amendments/2026-12-16-routing-agent-proposed.md`, section S-24, with the corrections L1, L2 and S-23 in `plan/amendments/2026-12-16-routing-approved-build-2.md`. Depends on: S-21, S-22 and S-23 merged. Write prefixes: `crates/core/src/execution_tier.rs` (new), `crates/core/src/registry.rs`, `crates/core/src/plan.rs` (`structural_skip`, `fitting_models` and `helper` only), `crates/core/src/lib.rs` (module registration and the schema list only), `crates/core/tests/`, `skill/references/registry.md`.
+Steps and checks: as the normative section states. The elite fixture entry is family-compatible, QoS-qualified and priced in integer micro-USD per Mtok with the lowest `Cost::key` of every frontier-tier model.
+Rollback: revert the merge commit on main.
+
+## V-24 Verify execution tiers in the registry — kind: verify — verifies S-24
+
+QA (different family, model and reasoning level from the author) reruns the S-24 checks on the frozen tip and applies the normative section's mutants (a), (b), (c), (d), (e), (e2) and (f), each turning its named test red.
+
+## S-31 A produced disqualification/2 record, published — kind: implement — epic E1 (amendment 2026-12-16-routing-approved-build-2; interim, not protected)
+
+Requirements: R-14, R-15. Normative design: `plan/amendments/2026-12-16-routing-approved-build-2.md`, section S-31. Depends on: S-22 merged. Write prefixes: `crates/cli/tests/`, `crates/cli/tests/fixtures/`.
+Steps: 1. Write the integration test driving the shipped binary (it fails while the fixture is absent). 2. Publish the produced line as the fixture. 3. Add the byte, family, held_out, record_sha256, disqualification_id and round-trip assertions.
+Checks: the root workspace gates exit 0; `git diff <base> -- crates/core crates/worker registry` empty; no comment line added in first-party code; `charter check --strict` exit 0; `gitleaks protect --staged --redact` exit 0; the CI run on the frozen head succeeds.
+Rollback: revert the merge commit on main.
+
+## V-31 Verify the produced disqualification/2 record — kind: verify — verifies S-31
+
+QA (different family, model and reasoning level from the author) reruns the S-31 checks on the frozen tip, recomputes `record_sha256` and `disqualification_id` of the fixture by its own means, and applies mutants: (a) change one byte of the fixture (the byte test fails); (b) change `family` to `s31` in the test's scenario (the family test fails); (c) drop `held_out` from the produced record in a scratch copy of the core (the held_out test fails); (d) compute the id over unsorted evidence in the test's own recomputation (the id test fails).
