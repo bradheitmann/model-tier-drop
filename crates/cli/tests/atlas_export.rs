@@ -1,53 +1,29 @@
 //! S-12/T-25, S-13, seam-sync-1, S-16, S-17 and S-18: the pinned model-atlas export mapped to
 //! tier-drop registry facts.
 //!
-//! Fixture: `crates/cli/tests/fixtures/model-atlas-export-2026.11.10-2.json`, vendored byte for
-//! byte: `model-atlas.export/1`, export_version `2026.11.10-2`, sha256
-//! `fe83a346aa4809dd1356747b0d55823f1a3166261703d128303930cf79741a9c`, produced by model-atlas
-//! at `exports/model-atlas.export-2026.11.10-2.json`, and marked `current` in model-atlas
-//! `exports/PINS.tsv`. The earlier fixtures are gone: S-13 replaced `2026.11.01-2`,
-//! seam-sync-1 replaced `2026.11.01-4`, S-16 replaced `2026.11.02-3`, S-17 replaced
-//! `2026.11.05-2` and S-18 replaced `2026.11.10-1`, each in one commit with `git rm`.
-//!
-//! Export 2026.11.10-2 carries 7 cards, 5 providers and 8 routes (one of them a free route with an
-//! implied price, and one the OpenRouter route for `qwen3.8-27b`), so the route, cost-basis and
-//! maker-id paths run on the pinned file. It has no unpriced route, so the unpriced path runs on a
-//! DERIVED copy: the pinned bytes are parsed, one value is changed, and the copy is re-serialized in
-//! memory. No file is written and the pinned fixture, with its sha256, is never touched.
-//!
-//! The producer marks records stale itself: all 5 providers and 7 of the 8 routes are stale, and no
-//! card record is. Each card's expected staleness is read from the fixture (its own record's flag,
-//! or the flag on any route that serves it) instead of being asserted false.
-//!
 //! Facts that moved with earlier pins are kept: `route.deepseek.deepseek-flash` belongs to the card
 //! `deepseek-v4.1-flash`, so the card `deepseek-v4-flash` has no route at all; and the glm-5.3-flash
 //! route states the same Coding Plan `unknown` on all three price members, so its reason states each
 //! distinct reason once. The `observations.role_outcomes` tables are ignored by the reader: reading
 //! them into resolved facts is out of scope for this slice.
-//!
-//! What moved with this pin: the export adds card `xiaomi-mimo-v2.6-pro` and its OpenRouter route
-//! `route.openrouter.xiaomi-mimo-v2-6-pro`, so the card list grows to seven and the route list to
-//! eight. The card states a context of 1,050,000 and names no reasoning levels; the route is marked
-//! stale and prices 0.435 in / 0.87 out. The route's own `context_offered_tokens` is 1,050,000 and
-//! its note keeps the snapshot's 1,048,576 top-provider figure beside it, unconverted: the reader
-//! reports what the export states and a consumer admits on the smaller.
 
 use std::path::Path;
 
 use serde_json::{json, Value};
 use tier_drop_cli::atlas::{resolve, Cost, CostBasis, Export};
 
-const FIXTURE: &str = include_str!("fixtures/model-atlas-export-2026.11.10-2.json");
-const PINNED_SHA256: &str = "fe83a346aa4809dd1356747b0d55823f1a3166261703d128303930cf79741a9c";
-const PINNED_VERSION: &str = "2026.11.10-2";
-const REPLACED_FIXTURE: &str = "model-atlas-export-2026.11.10-1.json";
+const FIXTURE: &str = include_str!("fixtures/model-atlas-export-2026.11.17-7.json");
+const PINNED_SHA256: &str = "80b930ee2dc724cad613193ece7654a395da7802fc08cbfb267409460461efd5";
+const PINNED_VERSION: &str = "2026.11.17-7";
+const REPLACED_FIXTURE: &str = "model-atlas-export-2026.11.10-2.json";
 const MANIFEST_DIR: &str = env!("CARGO_MANIFEST_DIR");
 
-const CARD_IDS: [&str; 7] = [
+const CARD_IDS: [&str; 8] = [
     "deepseek-v4-flash",
     "deepseek-v4-pro",
     "deepseek-v4.1-flash",
     "glm-5.3-flash",
+    "gpt-6.1-terra",
     "qwen3.8-27b",
     "xiaomi-mimo-v2.6-flash",
     "xiaomi-mimo-v2.6-pro",
@@ -60,6 +36,8 @@ const NO_ROUTE_CARD: &str = "deepseek-v4-flash";
 const GLM_ROUTE: &str = "route.zai-coding-plan.glm-5-3-flash";
 const MIMO_PRO_CARD: &str = "xiaomi-mimo-v2.6-pro";
 const MIMO_PRO_ROUTE: &str = "route.openrouter.xiaomi-mimo-v2-6-pro";
+const TERRA_CARD: &str = "gpt-6.1-terra";
+const TERRA_ROUTE: &str = "route.openai.gpt-6-1-terra";
 
 fn sha256(bytes: &[u8]) -> String {
     tier_drop_core::sha256_hex(bytes)
@@ -130,13 +108,24 @@ fn atlas_fixture_matches_pinned_sha256() {
     assert_eq!(export.export_version, PINNED_VERSION);
     assert_eq!(
         export.cards().len(),
-        7,
-        "export 2026.11.10-2 holds seven cards"
+        8,
+        "export 2026.11.17-7 holds eight cards"
     );
     assert_eq!(
         export.routes().len(),
-        8,
-        "export 2026.11.10-2 carries eight routes"
+        86,
+        "export 2026.11.17-7 carries eighty-six routes"
+    );
+
+    assert_eq!(
+        pinned_value()["records"]
+            .as_array()
+            .expect("records is a list")
+            .iter()
+            .filter(|r| r["kind"] == json!("provider"))
+            .count(),
+        11,
+        "export 2026.11.17-7 carries eleven providers"
     );
 
     // This is the first pinned export whose producer marks records stale itself. The inventory is
@@ -145,13 +134,13 @@ fn atlas_fixture_matches_pinned_sha256() {
     let value = pinned_value();
     assert_eq!(
         stale_records_of_kind(&value, "provider"),
-        5,
-        "all five providers are stale"
+        6,
+        "six of the eleven providers are stale"
     );
     assert_eq!(
         stale_records_of_kind(&value, "route"),
-        7,
-        "seven of the eight routes are stale"
+        5,
+        "five of the eighty-six routes are stale"
     );
     assert_eq!(
         stale_records_of_kind(&value, "card"),
@@ -166,7 +155,7 @@ fn atlas_fixture_matches_pinned_sha256() {
         .join(REPLACED_FIXTURE);
     assert!(
         !old.exists(),
-        "the 2026.11.10-1 fixture must be removed with git rm, not kept beside the pin"
+        "the 2026.11.10-2 fixture must be removed with git rm, not kept beside the pin"
     );
 
     // One changed character of a fact value changes the digest, so the pin catches a hand edit.
@@ -213,13 +202,20 @@ fn atlas_every_card_resolves() {
                 "{id}: a card read with no route keeps its own record's flag"
             );
         }
-        // Every card states whether its weights are open, and a value always carries provenance.
-        assert!(
-            facts.open_weight.is_known(),
-            "{id}: open_weight should be known"
-        );
-        const OPEN_WEIGHT_SOURCE: &str = "src.models-dev-api";
-        assert_eq!(facts.open_weight.source(), Some(OPEN_WEIGHT_SOURCE));
+        if id == TERRA_CARD {
+            assert!(
+                !facts.open_weight.is_known(),
+                "{id}: the export states no weight availability"
+            );
+            assert!(facts.open_weight.reason().is_some_and(|r| !r.is_empty()));
+        } else {
+            assert!(
+                facts.open_weight.is_known(),
+                "{id}: open_weight should be known"
+            );
+            const OPEN_WEIGHT_SOURCE: &str = "src.models-dev-api";
+            assert_eq!(facts.open_weight.source(), Some(OPEN_WEIGHT_SOURCE));
+        }
         // Every Unknown fact states model-atlas's reason rather than an invented value.
         for reason in [
             facts.context_window.reason(),
@@ -449,22 +445,25 @@ fn atlas_unknown_cost_reason_has_no_repeated_clause() {
         "the fuller reason was dropped: {reason}"
     );
 
-    // The card resolves the same single route, so its cost is the same Unknown with one clause.
     let card = export.card("glm-5.3-flash").unwrap();
-    let facts = resolve(&card, None);
-    assert_eq!(facts.routes.len(), 1, "{:?}", facts.routes);
+    let route = export.route(GLM_ROUTE).unwrap();
+    let facts = resolve(&card, Some(&route));
+    assert_eq!(facts.routes.len(), 2, "{:?}", facts.routes);
     assert_eq!(facts.cost.value(), None);
     let card_reason = facts
         .cost
         .reason()
         .expect("the card's cost states a reason");
     assert_eq!(card_reason.matches(CLAUSE).count(), 1, "{card_reason}");
+
+    let unnamed = resolve(&card, None);
+    assert_eq!(unnamed.cost.value(), None);
+    assert_eq!(
+        unnamed.cost.reason(),
+        Some("several routes: pass one to resolve")
+    );
 }
 
-/// S-18: the export that adds card `xiaomi-mimo-v2.6-pro` and its OpenRouter route. The card is
-/// read through that route, and every fact it carries is the export's own: a listed price with a
-/// source the export holds, a known maker, no reasoning levels (with the export's reason), the
-/// route's stated context, and the route's stale flag on the result.
 #[test]
 fn atlas_mimo_pro_route_resolves() {
     let export = pinned();
@@ -521,15 +520,14 @@ fn atlas_mimo_pro_route_resolves() {
     assert_eq!(facts.context_window.value(), Some(&1_050_000));
     assert_eq!(facts.context_window.source(), Some("src.openrouter-models"));
 
-    // The pin marks this route stale, and the result follows the record's own flag.
     assert_eq!(
         facts.stale,
         record_stale(&value, MIMO_PRO_ROUTE),
         "the result's flag is the route record's flag"
     );
-    assert!(facts.stale);
-    assert!(facts.context_window.stale());
-    assert!(facts.cost.stale());
+    assert!(!facts.stale);
+    assert!(!facts.context_window.stale());
+    assert!(!facts.cost.stale());
 }
 
 /// S-17: this is the first pinned export whose producer marks records stale itself. A read
@@ -641,6 +639,7 @@ fn atlas_lineage_from_maker_id() {
         ("deepseek-v4-pro", "deepseek"),
         ("deepseek-v4.1-flash", "deepseek"),
         ("glm-5.3-flash", "zhipuai"),
+        ("gpt-6.1-terra", "openai"),
         ("qwen3.8-27b", "qwen"),
         ("xiaomi-mimo-v2.6-flash", "xiaomi"),
         ("xiaomi-mimo-v2.6-pro", "xiaomi"),
@@ -669,6 +668,7 @@ fn atlas_lineage_from_maker_id() {
         "deepseek-v4-pro",
         "deepseek-v4.1-flash",
         "glm-5.3-flash",
+        "gpt-6.1-terra",
         "xiaomi-mimo-v2.6-flash",
         "xiaomi-mimo-v2.6-pro",
     ] {
@@ -820,4 +820,55 @@ fn atlas_every_fact_source_resolves() {
     assert!(issue.message.contains("qwen3.8-27b"), "{}", issue.message);
     assert!(issue.message.contains("src.absent"), "{}", issue.message);
     assert!(facts.open_weight.value().is_some());
+}
+
+#[test]
+fn atlas_terra_route_resolves() {
+    let export = pinned();
+    let value = pinned_value();
+
+    let card = export
+        .card(TERRA_CARD)
+        .unwrap_or_else(|| panic!("no card `{TERRA_CARD}`"));
+    let route = export
+        .route(TERRA_ROUTE)
+        .unwrap_or_else(|| panic!("no route `{TERRA_ROUTE}`"));
+    assert_eq!(route.card.as_deref(), Some(TERRA_CARD));
+
+    let facts = resolve(&card, Some(&route));
+    assert!(facts.issues.is_empty(), "{:?}", facts.issues);
+    assert_eq!(facts.card_id, TERRA_CARD);
+    assert_eq!(facts.route_id.as_deref(), Some(TERRA_ROUTE));
+
+    assert_eq!(
+        facts.cost.value(),
+        Some(&Cost {
+            input_usd_per_mtok: 1.0,
+            output_usd_per_mtok: 5.0,
+        })
+    );
+    let source = facts.cost.source().expect("a Known cost names its source");
+    assert_eq!(source, "src.openai-gpt-6-1-terra-page");
+    assert!(
+        export.known_sources().contains(source),
+        "{source} must resolve in the export"
+    );
+
+    assert_eq!(
+        facts.lineage.maker.value().map(String::as_str),
+        Some("openai")
+    );
+    assert!(!facts.lineage.maker_free_text);
+
+    let route_stated = value["records"][record_index(&value, TERRA_ROUTE)]
+        ["context_offered_tokens"]["value"]
+        .as_u64()
+        .expect("the route states a context");
+    assert_eq!(facts.context_window.value(), Some(&route_stated));
+    assert_eq!(facts.context_window.value(), Some(&1_050_000));
+    assert_eq!(
+        facts.context_window.source(),
+        Some("src.openai-gpt-6-1-terra-page")
+    );
+    assert_eq!(facts.stale, record_stale(&value, TERRA_ROUTE));
 }
