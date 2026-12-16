@@ -103,7 +103,7 @@ pub fn list() -> Value {
         tool(
             "registry_validate",
             "Validate a registry",
-            "Structural checks on a registry: duplicate ids, unknown deployments, tier and shape rules, costs. Returns { valid, issues }.",
+            "Structural checks on a registry: duplicate ids, unknown deployments, tier and shape rules. Returns { valid, issues }.",
             input_schema(json!({ "registry": registry }), &["registry"]),
         ),
         tool(
@@ -556,7 +556,8 @@ pub(crate) mod tests {
             "outcome": "answered",
             "metrics": { "quality": 1.0, "accuracy": 1.0, "completeness": 1.0 },
             "judge": { "kind": "deterministic", "ref": "exact" },
-            "cost_usd": 0.0, "latency_ms": 10, "tokens": { "input": 10, "output": 1 },
+            "schema_version": "tier-drop.attempt/2", "cost_micro_usd": null,
+            "cost_basis": { "kind": "wall_time", "wall_time_ms": 10 }, "latency_ms": 10, "tokens": { "input": 10, "output": 1 },
             "input_sha256": "0".repeat(64), "output_sha256": null,
             "rights": { "process": true, "train": true, "send_remote": true, "export": true },
             "eval_item_id": null,
@@ -690,7 +691,35 @@ pub(crate) mod tests {
         )
         .unwrap();
         assert_eq!(d["winner"], Value::Null);
-        assert_eq!(d["schema_version"], "tier-drop.routing_decision/2");
+        assert_eq!(d["schema_version"], "tier-drop.routing_decision/3");
+    }
+
+    #[test]
+    fn decide_lists_unpriced_attempts_and_still_reads_attempt_v1() {
+        let mut priced = early_attempt();
+        priced["attempt_id"] = json!("a-priced");
+        priced["cost_micro_usd"] = json!(5000);
+        priced["cost_basis"] = json!({ "kind": "tariff" });
+        let mut old = early_attempt();
+        old["attempt_id"] = json!("a-old");
+        old["schema_version"] = json!("tier-drop.attempt/1");
+        old["cost_usd"] = json!(0.0);
+        old.as_object_mut().unwrap().remove("cost_micro_usd");
+        old.as_object_mut().unwrap().remove("cost_basis");
+        let d = call(
+            "decide",
+            json!({ "task": classify_task(), "registry": example(), "attempts": [old, early_attempt(), priced] }),
+        )
+        .unwrap();
+        let ranked: Vec<&str> = d["ranking"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|e| e["attempt_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ranked, vec!["a-priced", "a-1", "a-old"]);
+        assert_eq!(d["unpriced"], json!(["a-1", "a-old"]));
+        assert_eq!(d["winner"]["score"]["cost_micro_usd"], 5000);
     }
 
     #[test]

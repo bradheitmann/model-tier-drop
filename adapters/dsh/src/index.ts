@@ -207,7 +207,7 @@ export function createTools(config: TrustedConfig): ToolDefinition[] {
       attempt: {
         type: 'json',
         required: true,
-        description: 'One tier-drop Attempt object (task_id, family, tier, candidate, outcome, metrics, judge, cost_usd, latency_ms, tokens, input_sha256, output_sha256, rights, eval_item_id). No paths.',
+        description: 'One tier-drop Attempt object (schema_version tier-drop.attempt/2, task_id, family, tier, candidate, outcome, metrics, judge, cost_micro_usd (integer micro-USD, null when unpriced), cost_basis, latency_ms, tokens, input_sha256, output_sha256, rights, eval_item_id). No paths.',
       },
     },
     output: canonicalOutput,

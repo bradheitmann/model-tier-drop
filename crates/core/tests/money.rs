@@ -139,7 +139,6 @@ fn money_fields_are_integers_in_every_public_record_schema() {
                 "{name}: float-era money field `{field}` remains"
             );
             assert_ne!(field, "cost_usd", "{name}");
-            assert!(!field.ends_with("_usd"), "{name}: `{field}`");
         }
         let money: Vec<&(String, Value)> = props
             .iter()
