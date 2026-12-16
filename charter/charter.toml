@@ -9,9 +9,9 @@ description = "The README walkthrough task is planned by the local tier-drop CLI
 command = "cargo test -p tier-drop-cli --test slice_zero -- --ignored --nocapture"
 proven_on = "2026-10-31"          # ISO date when it last ran green on real infrastructure, else empty
 proven_by_run = "mtdqa-mimo-sz-attempt2"
-proven_by_sha256 = "8ec3369d041cdd13dc97bc9f7cee261c27981857b68d582ffd251552257d83d0"
+proven_by_sha256 = "082bb3ae071d787f7e4e09da57aca9d97a126ef80568da67abbb43ffb9749d9e"
 proven_configuration = "README walkthrough task planned by the local tier-drop CLI over registry/registry.example.json and by the hosted MCP plan_next (Worker deployed 2026-10-19), frozen head 6ee481047559c8972fab0fe228ed1f19f61e1a7e; no fallback declared"
-proven_signed_by = "MTD/QA, Pi harness, openrouter xiaomi/mimo-v2.6-flash: re-verified proofs 1-3 against the frozen manifest, receipt evidence sha256 082bb3ae071d787f7e4e09da57aca9d97a126ef80568da67abbb43ffb9749d9e, accepted 2026-11-01T04:41:19Z"
+proven_signed_by = "MTD/QA, Pi harness, openrouter xiaomi/mimo-v2.6-flash: re-verified proofs 1-3 against the frozen manifest, frozen manifest sha256 8ec3369d041cdd13dc97bc9f7cee261c27981857b68d582ffd251552257d83d0, accepted 2026-11-01T04:41:19Z"
 # Verification is a loop: budget it.
 [verification_budget]
 qa_attempts_per_slice = 3
