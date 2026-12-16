@@ -46,7 +46,7 @@ jobs:
     name: charter (non-required while the charter source is unreachable)
     runs-on: ubuntu-latest
     env:
-      CHARTER_REV: 69c421a16ffaa93677ade0796f302d967b3553b8
+      CHARTER_REV: 5aba3cde44f372a9e31fa1bb4f93d01e19f586f2
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803  # v6
         with:
