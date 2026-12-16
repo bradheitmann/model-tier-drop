@@ -501,7 +501,7 @@
     {
       "id": "SRC-plan-amend-routing-approved",
       "uri": "repo:plan/amendments/2026-12-16-routing-approved-build-2.md",
-      "content_sha256": "e0e6f438fedd4a24aa5f788034793f966749700a578bc3969a3a59fb00cf66ba",
+      "content_sha256": "e26856208a64c87b18353864603fdd0f65621825c42b2dc8945c9751d3e3efd9",
       "kind": "generated",
       "published_date": "2026-12-16",
       "accessed_date": "2026-12-16",
@@ -512,7 +512,7 @@
     {
       "id": "SRC-main-merge-log",
       "uri": "repo:git-log-first-parent-merges-main",
-      "content_sha256": "3b4d04acdb51ddab12ce3d3f8088fe44c2c5a34cbadc8c0bb3ac8385893e86aa",
+      "content_sha256": "f3d2821842cdc8bb7099fd3f3ab49672567ea9748963c994359dc210cac6d375",
       "kind": "generated",
       "published_date": "2026-12-16",
       "accessed_date": "2026-12-16",
@@ -11560,11 +11560,26 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-23.C11",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
           "Declared context: Normative design: plan/amendments/2026-12-15-money-micro-usd.md. Depends on: S-22 merged.",
-          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
+          "No comment line is added in first-party code; the last command check states it as a diff against the merge base.",
           "Write scope note: skill/references/: the pages that state cost fields.",
           "Write scope note: adapters/dsh/src/: only if it writes cost.",
           "No Python and no authored plain JavaScript files.",
@@ -12049,12 +12064,27 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-24.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
           "Declared context: Requirement R-60 is provisional. Interim, not protected. Normative design: plan/amendments/2026-12-16-routing-agent-proposed.md, section S-24, with the corrections L1, L2 and S-23 in plan/amendments/2026-12-16-routing-approved-build-2.md. Depends on: S-21, S-22 and S-23 merged. The elite fixture entry is family-compatible, QoS-qualified and priced in integer micro-USD per Mtok with the lowest Cost::key of every frontier-tier model.",
           "Not stated as a command in the contract text; the commands above carry them: the example registry and crates/worker are unchanged against the merge base, no line inside mod tests of plan.rs, adjacent.rs or decision.rs changes, and the existing plan_*, adjacent_* and decide_* tests pass under the workspace test.",
-          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
+          "No comment line is added in first-party code; the last command check states it as a diff against the merge base.",
           "Write scope note: crates/core/src/execution_tier.rs is new.",
           "Write scope note: crates/core/src/plan.rs: structural_skip, fitting_models and helper only.",
           "Write scope note: crates/core/src/lib.rs: module registration and the schema list only.",
@@ -12581,13 +12611,58 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-25.C11",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-25.C12",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test \"$(cargo run -q -p tier-drop-cli --bin tier-drop -- schemas | jq 'keys | length')\" -eq 13"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-25.C13",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; cargo test -p tier-drop-cli walkthrough_from_readme_runs_end_to_end"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 1800,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
           "Declared context: Requirements R-61 and R-62 are provisional; amends R-16 (a seventh ledger file) and R-21 (schema names route and route_record). Interim, not protected. Normative design: plan/amendments/2026-12-16-routing-agent-proposed.md, section S-25, with the correction M1 and the Build 2 mapping in plan/amendments/2026-12-16-routing-approved-build-2.md (the added test flash_is_never_assigned_without_both_pre_llm_proofs). Depends on: V-24 accepted and S-24 merged; S-22 merged. Stage 0 reads decision-evidence/1 only in S-35, not here.",
           "Declared context: epics E1 and E2; epic_id holds the first.",
-          "Not stated as a command: tier-drop schemas | jq 'keys | length' equals the count before the slice plus two (the count before is a measurement of the base); the README walkthrough still passes. Recorded here as prose.",
-          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
+          "The schemas-key-count and README walkthrough rules are stated as the two commands after the no-comment command; the count before the slice is 11, read from the schema list in crates/core/src/lib.rs at main, so the command expects 13 (11 plus two).",
+          "No comment line is added in first-party code; the last command check states it as a diff against the merge base.",
           "Write scope note: crates/core/src/route.rs is new.",
           "Write scope note: crates/core/src/plan.rs: extracting the per-tier status from plan_next's loop, behaviour unchanged.",
           "Write scope note: crates/core/src/lib.rs: module registration and schema names only.",
@@ -12598,7 +12673,8 @@
           "Leaves out: Stage 1 (S-26); Stage 2 (S-27); frontier-elite (S-28); the Worker tool (parked); harness wiring; compositions for routed LLM tiers; linking an attempt to its route_id.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
-          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
+          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you).",
+          "Declared context: also epic E2"
         ],
         "rollback": "Revert the merge commit on main. A ledger written by this slice keeps routes.jsonl; older binaries do not list it, because their ledger kinds are a fixed list.",
         "evidence_required": [
@@ -12839,6 +12915,36 @@
             "env": {},
             "expected_exit": 0,
             "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-25.C11",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; test \"$(cargo run -q -p tier-drop-cli --bin tier-drop -- schemas | jq 'keys | length')\" -eq 13"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-25.C12",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; cargo test -p tier-drop-cli walkthrough_from_readme_runs_end_to_end"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 1800,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
           }
@@ -15148,7 +15254,8 @@
           "Proof 3: each paper contains a 'Files opened' heading.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
-          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
+          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you).",
+          "Declared context: also epic E5"
         ],
         "rollback": null,
         "evidence_required": [
@@ -15440,11 +15547,26 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-31.C10",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
           "Declared context: Interim, not protected. Normative design: plan/amendments/2026-12-16-routing-approved-build-2.md, section S-31. Depends on: S-22 merged.",
-          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
+          "No comment line is added in first-party code; the last command check states it as a diff against the merge base.",
           "Leaves out: minimill's reader (Build 1 upgrades it to accept /2); the customer test, which mister-clean runs on minimill's main against this fixture's sha256.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
@@ -15794,6 +15916,21 @@
             "timeout_seconds": 3600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-32.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -15803,7 +15940,8 @@
           "Every new record carries schema_version and, in a ledger, record_sha256. Closed sets are enums with no _ arm. No comment line is added in first-party code.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
-          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
+          "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you).",
+          "Declared context: also epic E2"
         ],
         "rollback": null,
         "evidence_required": []
@@ -15820,8 +15958,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## S-32 Trusted UTC and evidence freshness — kind: implement — epics E1 E2",
-          "role": "supports"
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
+          "role": "declares"
         }
       ],
       "attributes": {},
@@ -15849,7 +15987,9 @@
           "qa/V-32"
         ],
         "steps": [
-          "Rerun every S-32 check on the frozen tip.",
+          "Rerun every check of S-32 on the frozen tip.",
+          "Apply every fail-without mutant of the S-32 DONE list, which is written before dispatch; each mutant turns its named test red.",
+          "Recompute one stale route by hand from its last_verified, its freshness_days and the injected now, and compare it with the route the binary reports.",
           "Write the verdict to qa/V-32/verdict.md."
         ],
         "outputs": [
@@ -16016,6 +16156,21 @@
             "timeout_seconds": 3600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-33.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -16042,8 +16197,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## S-33 Workload policy — kind: implement — epic E2",
-          "role": "supports"
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
+          "role": "declares"
         }
       ],
       "attributes": {},
@@ -16071,7 +16226,8 @@
           "qa/V-33"
         ],
         "steps": [
-          "Rerun every S-33 check on the frozen tip.",
+          "Rerun every check of S-33 on the frozen tip.",
+          "Apply every fail-without mutant of the S-33 DONE list, which is written before dispatch; each mutant turns its named test red.",
           "Write the verdict to qa/V-33/verdict.md."
         ],
         "outputs": [
@@ -16237,6 +16393,21 @@
             "timeout_seconds": 3600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-34.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -16261,8 +16432,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## S-34 Docs and cost rows — kind: implement — epic E5",
-          "role": "supports"
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
+          "role": "declares"
         }
       ],
       "attributes": {},
@@ -16290,7 +16461,8 @@
           "qa/V-34"
         ],
         "steps": [
-          "Rerun every S-34 check on the frozen tip.",
+          "Rerun every check of S-34 on the frozen tip.",
+          "Apply every fail-without mutant of the S-34 DONE list, which is written before dispatch; each mutant turns its named test red.",
           "Write the verdict to qa/V-34/verdict.md."
         ],
         "outputs": [
@@ -16461,6 +16633,21 @@
             "timeout_seconds": 3600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-35.C3",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
@@ -16485,8 +16672,8 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## S-35 Stage 0 reads decision-evidence/1 — kind: implement — epic E1",
-          "role": "supports"
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
+          "role": "declares"
         }
       ],
       "attributes": {},
@@ -16514,7 +16701,9 @@
           "qa/V-35"
         ],
         "steps": [
-          "Rerun every S-35 check on the frozen tip.",
+          "Rerun every check of S-35 on the frozen tip.",
+          "Apply every fail-without mutant of the S-35 DONE list, which is written before dispatch; each mutant turns its named test red.",
+          "Recompute one aggregate's qualification by hand from its wilson_95 and coverage, and compare it with the qualification the binary reports.",
           "Write the verdict to qa/V-35/verdict.md."
         ],
         "outputs": [
@@ -16795,13 +16984,28 @@
             "timeout_seconds": 600,
             "max_output_bytes": 8388608,
             "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "S-36.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
           }
         ],
         "risk_controls": [
           "Declared context: Interim, not protected. Depends on: S-31 merged (main).",
           "Write scope note: registry/registry.example.json: the atlas_ref export versions only.",
           "Write scope note: any existing test that names the old export version is also a write prefix.",
-          "No comment line is added in first-party code. No command is stated for this rule and the existing slices state it only as prose, so it is recorded here and not as a check.",
+          "No comment line is added in first-party code; the last command check states it as a diff against the merge base.",
           "No Python and no authored plain JavaScript files.",
           "No secret, phone number, account identifier or internal hostname in any file.",
           "Never write the owner's forbidden organisation name (grep pattern O[K]OA) or the forbidden phrase (grep pattern needs[ ]you)."
@@ -16988,6 +17192,21 @@
             "args": [
               "detect",
               "--redact"
+            ],
+            "cwd": ".",
+            "env": {},
+            "expected_exit": 0,
+            "timeout_seconds": 600,
+            "max_output_bytes": 8388608,
+            "stdout_sha256": null
+          },
+          {
+            "kind": "command",
+            "id": "V-36.C9",
+            "program": "shell.bash",
+            "args": [
+              "-c",
+              "set -euo pipefail; b=$(git merge-base main HEAD); ! git diff \"$b\" HEAD -- crates adapters/dsh/src | grep -E '^\\+\\s*(//|/\\*|\\*)'"
             ],
             "cwd": ".",
             "env": {},
@@ -25481,7 +25700,7 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
           "role": "declares"
         }
       ],
@@ -25535,7 +25754,7 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
           "role": "declares"
         }
       ],
@@ -25571,7 +25790,7 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
           "role": "declares"
         }
       ],
@@ -25625,7 +25844,7 @@
       "evidence": [
         {
           "source_id": "SRC-plan-amend-routing-approved",
-          "locator": "## Order of dispatch",
+          "locator": "## V-32 to V-35 Verify slices S-32 to S-35 — kind: verify",
           "role": "declares"
         }
       ],
