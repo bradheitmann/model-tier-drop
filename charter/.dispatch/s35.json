@@ -1,8 +1,14 @@
 {
+  "accepted_unix_s": 1797471272,
+  "accepted_utc": "2026-12-17T01:34:32Z",
   "base_commit": "d0abfbfb2c3bd037a6fc0f9c8ad02466fcc99c40",
   "brief_sha256": "71564117553279604fd78db4feff16a75579f6c53c0da880bd292a68a3d26c3b",
   "done_sha256": "82b0a835b1b19efaa2188bf28c2f9905eab35cf405aef2a96f60f40e0855b72a",
   "owner": "PM-MODEL-TIER-DROP",
+  "receipt": null,
+  "receipt_kept": "outside",
+  "receipt_sha256": "4ccd07d82ba82afec2823f33438c04ebc3d5279fc8200f04eaa75b4217d25181",
   "schema_version": "charter.dispatch/1",
-  "slice": "s35"
+  "slice": "s35",
+  "state": "accepted"
 }
