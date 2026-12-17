@@ -52,7 +52,6 @@ function obj(value: unknown): Obj {
   return value as Obj
 }
 
-// The README walkthrough task and its two attempts, verbatim.
 const TASK = {
   task_id: 'ticket-4711',
   family: 'ticket.priority',
@@ -71,6 +70,7 @@ const TASK = {
 }
 
 const ATTEMPT_PASS = {
+  schema_version: 'tier-drop.attempt/2',
   task_id: 'ticket-4711',
   family: 'ticket.priority',
   tier: 'system_one',
@@ -78,7 +78,8 @@ const ATTEMPT_PASS = {
   outcome: 'answered',
   metrics: { quality: 0.92, accuracy: 1.0, completeness: 1.0 },
   judge: { kind: 'deterministic', ref: 'label-exact-match' },
-  cost_usd: 0.0,
+  cost_micro_usd: null,
+  cost_basis: { kind: 'wall_time', wall_time_ms: 42 },
   latency_ms: 42,
   tokens: { input: 180, output: 3 },
   input_sha256: '6708cfa2dde6152d5035c74ab58c9e623324ec1abf2435431c2e4296a945e4ef',
@@ -92,6 +93,7 @@ const ATTEMPT_ABSTAIN = {
   candidate: { kind: 'single', model_id: 'laya', reasoning_level: 'none' },
   outcome: 'abstained',
   metrics: {},
+  cost_basis: { kind: 'wall_time', wall_time_ms: 55 },
   latency_ms: 55,
   tokens: { input: 180, output: 0 },
   output_sha256: null,

@@ -1,11 +1,5 @@
 //! S-12/T-25, S-13, seam-sync-1, S-16, S-17 and S-18: the pinned model-atlas export mapped to
 //! tier-drop registry facts.
-//!
-//! Facts that moved with earlier pins are kept: `route.deepseek.deepseek-flash` belongs to the card
-//! `deepseek-v4.1-flash`, so the card `deepseek-v4-flash` has no route at all; and the glm-5.3-flash
-//! route states the same Coding Plan `unknown` on all three price members, so its reason states each
-//! distinct reason once. The `observations.role_outcomes` tables are ignored by the reader: reading
-//! them into resolved facts is out of scope for this slice.
 
 use std::path::Path;
 
@@ -392,8 +386,6 @@ fn atlas_implied_price_zero_is_an_issue() {
     );
 }
 
-/// S-16: the pin moved `route.deepseek.deepseek-flash` from `deepseek-v4-flash` to the new card
-/// `deepseek-v4.1-flash`, and the old card is left with no route at all.
 #[test]
 fn atlas_flash_route_belongs_to_v41() {
     let export = pinned();
