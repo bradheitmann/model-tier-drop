@@ -454,3 +454,14 @@ Rollback: revert the merge commit on main.
 ## V-34 Verify docs and cost rows — kind: verify — verifies S-34
 
 As the amendment's section "V-32 to V-35" states: QA (different family, model and reasoning level from the author) reruns every S-34 check on the frozen tip, recomputes one cost row by hand from its session log, and applies the DONE list's mutants.
+
+## S-26 Stage 1, the pre-dispatch extreme filter — kind: implement — epic E2 (amendments 2026-12-16-routing-agent-proposed, 2026-12-16-routing-approved-build-2; interim, not protected)
+
+Requirements: R-63 (provisional). Normative design: `plan/amendments/2026-12-16-routing-agent-proposed.md`, section S-26, with these version moves because S-32 and S-35 landed first: the route record S-26 writes is the next version after `tier-drop.route_record/3` (that is `/4`), its readers accept `/1` to `/4`; the policy `route` block lands in the next version after `tier-drop.policy/4` (that is `/5`), and `/1` to `/4` read with the default; `tier-drop.route_inputs/1` is new and the CLI's schema list grows by one; `route` keeps taking the injected `now`. Depends on: S-32 merged. Write prefixes: as the normative section states, plus `crates/core/src/route.rs` callers in `crates/cli/src/main.rs` (the `route` flags only) and `crates/cli/tests/`.
+Also (V-32 ND1): a CLI test that fails when the disqualification expiry is compared as text instead of as an instant (a fractional-second `expires_at`).
+Steps and checks: as the normative section states, plus `git diff <base> -- crates/core/src/plan.rs crates/core/src/decision.rs crates/core/src/adjacent.rs` empty.
+Rollback: revert the merge commit on main.
+
+## V-26 Verify Stage 1 — kind: verify — verifies S-26
+
+QA (different family, model and reasoning level from the author) reruns the S-26 checks on the frozen tip and applies the normative section's mutants (a) to (h), plus (i) compare the disqualification expiry as text (the ND1 test fails).
