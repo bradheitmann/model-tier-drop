@@ -160,7 +160,14 @@ fn route_of(
     attempts: &[Attempt],
     policy: &Policy,
 ) -> RouteDecision {
-    routed(route(task, &Registry::example(), dqs, attempts, policy))
+    routed(route(
+        task,
+        &Registry::example(),
+        dqs,
+        attempts,
+        policy,
+        now(),
+    ))
 }
 
 fn proof(s1: Option<&str>, slm: Option<&str>) -> TierDropProof {
@@ -212,7 +219,7 @@ fn record_for(
     policy: &Policy,
 ) -> RouteRecord {
     let registry = Registry::example();
-    let decision = routed(route(task, &registry, dqs, attempts, policy));
+    let decision = routed(route(task, &registry, dqs, attempts, policy, now()));
     let inputs = RouteInputs::of(task, &registry, policy, dqs, attempts);
     RouteRecord::new(task, &decision, inputs, "2026-12-16T12:00:00Z")
 }
@@ -446,6 +453,7 @@ fn stage0_decision_task_routes_system_1() {
         &[],
         &[],
         &Policy::default(),
+        now(),
     );
     match plan {
         Plan::Try { candidates, .. } => assert_eq!(candidates, d.candidates),
@@ -569,7 +577,7 @@ fn stage0_tailored_last_still_blocks_llm_tiers() {
     let t = task_invoice();
     let p = policy_tailored_last();
     let dqs = vec![dq(&t.family, Tier::Specialised, "dq-specialised00000")];
-    let plan = plan_next(&t, &Registry::example(), &dqs, &[], &p);
+    let plan = plan_next(&t, &Registry::example(), &dqs, &[], &p, now());
     match plan {
         Plan::Try { tier, .. } => assert_eq!(tier, Tier::CheapGeneralist),
         other => panic!("{other:?}"),
@@ -615,7 +623,14 @@ fn stage0_ladder_exhausted_gives_no_route() {
         .into_iter()
         .map(|tier| dq(&t.family, tier, &format!("dq-{}", tier.as_str())))
         .collect();
-    match route(&t, &Registry::example(), &dqs, &[], &Policy::default()) {
+    match route(
+        &t,
+        &Registry::example(),
+        &dqs,
+        &[],
+        &Policy::default(),
+        now(),
+    ) {
         RouteOutcome::Refused { issues, skipped } => {
             assert_eq!(codes(&issues), vec!["ladder_exhausted"]);
             let reasons: Vec<(Tier, SkipReason)> =
@@ -654,7 +669,7 @@ fn every_routed_record() -> Vec<RouteRecord> {
     for t in example_tasks() {
         for p in [Policy::default(), policy_tailored_last()] {
             for dqs in every_disqualification_subset(&t) {
-                if let RouteOutcome::Routed(d) = route(&t, &registry, &dqs, &[], &p) {
+                if let RouteOutcome::Routed(d) = route(&t, &registry, &dqs, &[], &p, now()) {
                     let inputs = RouteInputs::of(&t, &registry, &p, &dqs, &[]);
                     out.push(RouteRecord::new(&t, &d, inputs, "2026-12-16T12:00:00Z"));
                 }
@@ -887,4 +902,8 @@ fn route_record_holds_the_normative_fields_and_no_task_text() {
         err.contains("tier-drop.route_record/2") && err.contains("tier-drop.route_record/1"),
         "{err}"
     );
+}
+
+fn now() -> tier_drop_core::UtcInstant {
+    tier_drop_core::UtcInstant::parse("2026-12-16T12:00:00Z").expect("a fixed UTC instant")
 }

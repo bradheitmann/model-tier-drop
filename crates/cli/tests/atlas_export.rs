@@ -10,7 +10,7 @@
 use std::path::Path;
 
 use serde_json::{json, Value};
-use tier_drop_cli::atlas::{resolve, Cost, CostBasis, Export};
+use tier_drop_cli::atlas::{resolve, route_facts, Cost, CostBasis, Export};
 
 const FIXTURE: &str = include_str!("fixtures/model-atlas-export-2026.12.16-2.json");
 const PINNED_SHA256: &str = "10e8b0bafd5facdf51643e9eee84f6e57e8475d22592bddbf872028e20650f40";
@@ -772,9 +772,6 @@ fn atlas_unpriced_route_cost_stays_unknown() {
 
 #[test]
 fn atlas_card_without_route_cost_is_unknown() {
-    // The pinned cards all have a route except `deepseek-v4-flash`; a copy with a route removed
-    // states no price. `deepseek-v4.1-flash` is the card that carries `LIST_ROUTE` in the pin, so
-    // removing it here exercises the derived path rather than a fact the pin already holds.
     let export = derived(|v| {
         let i = record_index(v, LIST_ROUTE);
         v["records"][i]["card"] = Value::Null;
@@ -972,21 +969,6 @@ const LOCAL_ROUTE_JOINS: [(&str, &str, &str, &str); 3] = [
     ),
 ];
 
-fn routes_joined_on_wire_id(value: &Value, deployment_id: &str, wire_id: &str) -> Vec<String> {
-    let provider = format!("provider.{deployment_id}");
-    value["records"]
-        .as_array()
-        .expect("records is a list")
-        .iter()
-        .filter(|r| {
-            r["kind"] == json!("route")
-                && r["provider"] == json!(provider)
-                && r["provider_model_id"]["value"] == json!(wire_id)
-        })
-        .filter_map(|r| r["id"].as_str().map(str::to_owned))
-        .collect()
-}
-
 fn artifact_ids(value: &Value, card_id: &str) -> Vec<String> {
     let card = &value["records"][record_index(value, card_id)];
     card["artifacts"]
@@ -1016,10 +998,10 @@ fn atlas_local_route_joins_on_provider_and_wire_id() {
 
     for (deployment, wire, route_id, card_id) in LOCAL_ROUTE_JOINS {
         assert!(local_deployments.contains(&deployment), "{deployment}");
-        let joined = routes_joined_on_wire_id(&value, deployment, wire);
+        let joined = export.route_for_wire(deployment, wire).map(|r| r.id);
         assert_eq!(
-            joined,
-            [route_id],
+            joined.as_deref(),
+            Some(route_id),
             "{deployment}/{wire}: exactly one route joins on provider and wire id"
         );
         let route = export
@@ -1047,11 +1029,13 @@ fn atlas_local_route_joins_on_provider_and_wire_id() {
     let artifacts = artifact_ids(&value, "qwen3.8-27b");
     assert_eq!(artifacts, ["qwen3.8-27b-oq4e-mtp"]);
     assert!(
-        routes_joined_on_wire_id(&value, "omlx-mini", &artifacts[0]).is_empty(),
+        export.route_for_wire("omlx-mini", &artifacts[0]).is_none(),
         "an artifacts[].id that is no route's wire id joins nothing"
     );
     assert!(
-        routes_joined_on_wire_id(&value, "omlx-mbp", "mini-qwen3.8-27b-oq4e-mtp").is_empty(),
+        export
+            .route_for_wire("omlx-mbp", "mini-qwen3.8-27b-oq4e-mtp")
+            .is_none(),
         "a wire id served by another deployment joins nothing"
     );
 }
@@ -1142,4 +1126,229 @@ fn atlas_absent_is_free_is_missing_only_on_a_priced_route() {
             .any(|i| i.code == "atlas_fact_missing" && i.message.contains("is_free")),
         "{issues:?}"
     );
+}
+
+const QWEN_LOCAL_ROUTE: &str = "route.omlx-mbp.qwen3-8-27b-oq4e-mtp";
+
+fn registry_v3_with_routes(routes: &[(&str, &str)]) -> tier_drop_core::Registry {
+    let mut v: Value = serde_json::from_str(REGISTRY_EXAMPLE).expect("the example is JSON");
+    v["schema_version"] = json!("tier-drop.registry/3");
+    for model in v["models"].as_array_mut().expect("models") {
+        if let Some((_, route)) = routes.iter().find(|(id, _)| model["id"] == json!(id)) {
+            model["atlas_route"] = json!(format!("model-atlas:{route}@{PINNED_VERSION}"));
+        }
+    }
+    let registry: tier_drop_core::Registry = serde_json::from_value(v).expect("a registry");
+    assert_eq!(tier_drop_core::validate_registry(&registry), vec![]);
+    registry
+}
+
+fn codes(issues: &[tier_drop_core::Issue]) -> Vec<&str> {
+    issues.iter().map(|i| i.code.as_str()).collect()
+}
+
+#[test]
+fn local_route_join_lives_in_the_reader() {
+    let export = pinned();
+    for (deployment, wire, route_id, _) in LOCAL_ROUTE_JOINS {
+        assert_eq!(
+            export
+                .route_for_wire(deployment, wire)
+                .map(|r| r.id)
+                .as_deref(),
+            Some(route_id),
+            "{deployment}/{wire}"
+        );
+    }
+    let artifacts = artifact_ids(&pinned_value(), "qwen3.8-27b");
+    assert_eq!(artifacts, ["qwen3.8-27b-oq4e-mtp"]);
+    assert_eq!(
+        export
+            .route_for_wire("omlx-mini", &artifacts[0])
+            .map(|r| r.id),
+        None,
+        "artifacts[].id is not a wire id at omlx-mini"
+    );
+    assert_eq!(
+        export
+            .route_for_wire("omlx-mbp", "mini-qwen3.8-27b-oq4e-mtp")
+            .map(|r| r.id),
+        None
+    );
+    assert_eq!(
+        export
+            .route_for_wire("provider.omlx-mbp", "qwen3.8-27b-oq4e-mtp")
+            .map(|r| r.id),
+        None,
+        "the provider id is given without its provider. prefix"
+    );
+    let twice = derived(|v| {
+        let i = record_index(v, QWEN_LOCAL_ROUTE);
+        let mut copy = v["records"][i].clone();
+        copy["id"] = json!("route.omlx-mbp.qwen3-8-27b-oq4e-mtp-copy");
+        v["records"].as_array_mut().unwrap().push(copy);
+    });
+    assert!(
+        twice
+            .route_for_wire("omlx-mbp", "qwen3.8-27b-oq4e-mtp")
+            .is_none(),
+        "two routes on one provider and wire id join nothing"
+    );
+}
+
+#[test]
+fn route_facts_read_freshness_from_the_route_record() {
+    let export = pinned();
+    let registry = registry_v3_with_routes(&[
+        ("qwen-3.8-27b", QWEN_LOCAL_ROUTE),
+        ("deepseek-4.1-flash", LIST_ROUTE),
+    ]);
+    let facts = route_facts(&export, &registry).expect("both routes resolve");
+    let read: Vec<(&str, &str, &str, u32)> = facts
+        .iter()
+        .map(|f| {
+            (
+                f.model_id.as_str(),
+                f.route_id.as_str(),
+                f.last_verified.as_str(),
+                f.freshness_days,
+            )
+        })
+        .collect();
+    assert_eq!(
+        read,
+        vec![
+            ("deepseek-4.1-flash", LIST_ROUTE, "2026-11-02", 7),
+            ("qwen-3.8-27b", QWEN_LOCAL_ROUTE, "2026-12-16", 7),
+        ]
+    );
+    let other_version = {
+        let mut v: Value = serde_json::to_value(&registry).unwrap();
+        for m in v["models"].as_array_mut().unwrap() {
+            if m["id"] == json!("qwen-3.8-27b") {
+                m["atlas_route"] = json!(format!("model-atlas:{QWEN_LOCAL_ROUTE}@2026.11.17-7"));
+            }
+        }
+        serde_json::from_value::<tier_drop_core::Registry>(v).unwrap()
+    };
+    let refused = route_facts(&export, &other_version).unwrap_err();
+    assert_eq!(codes(&refused), ["atlas_route_version_mismatch"]);
+    let missing = registry_v3_with_routes(&[("qwen-3.8-27b", "route.omlx-mbp.no-such-route")]);
+    let refused = route_facts(&export, &missing).unwrap_err();
+    assert_eq!(codes(&refused), ["atlas_route_unresolved"]);
+}
+
+#[test]
+fn route_without_freshness_days_is_refused() {
+    let registry = registry_v3_with_routes(&[("qwen-3.8-27b", QWEN_LOCAL_ROUTE)]);
+    let without = derived(|v| {
+        let i = record_index(v, QWEN_LOCAL_ROUTE);
+        v["records"][i]
+            .as_object_mut()
+            .unwrap()
+            .remove("freshness_days");
+    });
+    let refused = route_facts(&without, &registry).unwrap_err();
+    assert_eq!(codes(&refused), ["atlas_route_malformed"]);
+    assert!(
+        refused[0].message.contains(QWEN_LOCAL_ROUTE),
+        "{}",
+        refused[0].message
+    );
+    assert!(
+        refused[0].message.contains("no freshness_days"),
+        "{}",
+        refused[0].message
+    );
+    assert!(
+        refused[0].message.contains("no default is applied"),
+        "{}",
+        refused[0].message
+    );
+    for bad in [json!(null), json!("7"), json!(-1), json!(7.5)] {
+        let malformed = derived(|v| {
+            let i = record_index(v, QWEN_LOCAL_ROUTE);
+            v["records"][i]["freshness_days"] = bad.clone();
+        });
+        let refused = route_facts(&malformed, &registry).unwrap_err();
+        assert_eq!(codes(&refused), ["atlas_route_malformed"], "{bad}");
+    }
+    let undated = derived(|v| {
+        let i = record_index(v, QWEN_LOCAL_ROUTE);
+        v["records"][i]
+            .as_object_mut()
+            .unwrap()
+            .remove("last_verified");
+    });
+    let refused = route_facts(&undated, &registry).unwrap_err();
+    assert!(
+        refused[0].message.contains("no last_verified"),
+        "{}",
+        refused[0].message
+    );
+}
+
+#[test]
+fn card_freshness_is_not_read() {
+    let value = pinned_value();
+    let card = &value["records"][record_index(&value, "qwen3.8-27b")];
+    assert_eq!(card["freshness_days"], json!(30));
+    let registry = registry_v3_with_routes(&[("qwen-3.8-27b", QWEN_LOCAL_ROUTE)]);
+    let without = derived(|v| {
+        let i = record_index(v, QWEN_LOCAL_ROUTE);
+        v["records"][i]
+            .as_object_mut()
+            .unwrap()
+            .remove("freshness_days");
+    });
+    assert_eq!(
+        codes(&route_facts(&without, &registry).unwrap_err()),
+        ["atlas_route_malformed"]
+    );
+    let card = &value["records"][record_index(&value, LIST_ROUTE_CARD)];
+    assert_eq!(card["freshness_days"], json!(30));
+    let registry = registry_v3_with_routes(&[("deepseek-4.1-flash", LIST_ROUTE)]);
+    let facts = route_facts(&pinned(), &registry).unwrap();
+    assert_eq!(facts[0].freshness_days, 7);
+    let now = tier_drop_core::UtcInstant::parse("2026-11-20T12:00:00Z").unwrap();
+    let listed = tier_drop_core::freshness::assess(
+        &registry,
+        &tier_drop_core::RouteFacts {
+            routes: facts,
+            quarantined: Vec::new(),
+        },
+        &tier_drop_core::Policy::default(),
+        now,
+    )
+    .unwrap();
+    assert_eq!(listed.stale.len(), 1, "{listed:?}");
+    assert_eq!(listed.stale[0].route_id, LIST_ROUTE);
+    assert_eq!(listed.stale[0].age_days, 18);
+    assert_eq!(listed.stale[0].freshness_days, 7);
+}
+
+#[test]
+fn atlas_card_mismatch_is_refused() {
+    let export = pinned();
+    let crossed = registry_v3_with_routes(&[("qwen-3.8-27b", LIST_ROUTE)]);
+    let refused = route_facts(&export, &crossed).unwrap_err();
+    assert_eq!(codes(&refused), ["atlas_card_mismatch"]);
+    for part in [
+        "`qwen-3.8-27b`",
+        "`qwen3.8-27b`",
+        LIST_ROUTE,
+        "`deepseek-v4.1-flash`",
+    ] {
+        assert!(refused[0].message.contains(part), "{}", refused[0].message);
+    }
+    let cardless = registry_v3_with_routes(&[("qwen-3.8-27b", "route.omlx-mbp.btl-4-optiq-4bit")]);
+    let refused = route_facts(&export, &cardless).unwrap_err();
+    assert_eq!(codes(&refused), ["atlas_card_mismatch"]);
+    assert!(
+        refused[0].message.contains("card_unknown"),
+        "{}",
+        refused[0].message
+    );
+    let no_ref = registry_v3_with_routes(&[("jev", "route.omlx-mbp.btl-4-optiq-4bit")]);
+    assert_eq!(route_facts(&export, &no_ref).unwrap().len(), 1);
 }

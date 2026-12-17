@@ -818,7 +818,7 @@ fn attempt_record_assesses_disqualification_on_the_ledgers_held_out_items_only()
     setup_files(dir);
     let o = run(dir, &["policy", "default"], None);
     let mut policy = stdout_json(&o);
-    assert_eq!(policy["schema_version"], "tier-drop.policy/3");
+    assert_eq!(policy["schema_version"], "tier-drop.policy/4");
     policy["disqualify"]["require_full_coverage"] = serde_json::json!(false);
     std::fs::write(dir.join("policy.json"), policy.to_string()).unwrap();
 
@@ -1660,4 +1660,388 @@ fn test_provider_never_qualifies_a_fleet_deployment() {
     assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
     let printed = stdout_json(&o);
     assert_eq!(printed["assigned_tier"], "system-1");
+}
+
+fn refusal_issues(o: &Output) -> Vec<Value> {
+    assert_eq!(code(o), 1, "{}", String::from_utf8_lossy(&o.stdout));
+    stdout_json(o)["issues"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn altered_line(path: &Path, index: usize, from: &str, to: &str) -> (String, String) {
+    let text = std::fs::read_to_string(path).unwrap();
+    let mut rows: Vec<String> = text.lines().map(str::to_string).collect();
+    let stored: Value = serde_json::from_str(&rows[index]).unwrap();
+    let altered = rows[index].replacen(from, to, 1);
+    assert_ne!(altered, rows[index], "`{from}` is not in the line");
+    let recomputed =
+        tier_drop_core::record_sha256(&serde_json::from_str::<Value>(&altered).unwrap());
+    rows[index] = altered;
+    std::fs::write(path, rows.join("\n") + "\n").unwrap();
+    (
+        stored["record_sha256"].as_str().unwrap().to_string(),
+        recomputed,
+    )
+}
+
+fn assert_refused_naming(issues: &[Value], location: &str, id: &str, digests: &(String, String)) {
+    assert_eq!(issues.len(), 1, "{issues:?}");
+    assert_eq!(issues[0]["code"], "record_sha256_mismatch");
+    let message = issues[0]["message"].as_str().unwrap();
+    for part in [location, id, digests.0.as_str(), digests.1.as_str()] {
+        assert!(message.contains(part), "`{part}` missing from {message}");
+    }
+}
+
+#[test]
+fn altered_record_is_refused() {
+    let plan_args = [
+        "plan",
+        "--task",
+        "task.json",
+        "--registry",
+        "registry.json",
+        "--ledger",
+        "ledger",
+    ];
+    let tmp = TempDir::new("altered-attempt");
+    let dir = tmp.path();
+    run_walkthrough(dir);
+    let attempts = lines(&dir.join("ledger/attempts.jsonl"));
+    let second: Value = serde_json::from_str(&attempts[1]).unwrap();
+    let digests = altered_line(
+        &dir.join("ledger/attempts.jsonl"),
+        1,
+        "\"latency_ms\":55",
+        "\"latency_ms\":65",
+    );
+    let id = second["attempt_id"].as_str().unwrap();
+    assert_refused_naming(
+        &refusal_issues(&run(dir, &plan_args, None)),
+        "attempts.jsonl:2",
+        id,
+        &digests,
+    );
+    let decide = run(
+        dir,
+        &[
+            "decide",
+            "--task",
+            "task.json",
+            "--registry",
+            "registry.json",
+            "--ledger",
+            "ledger",
+        ],
+        None,
+    );
+    assert_refused_naming(&refusal_issues(&decide), "attempts.jsonl:2", id, &digests);
+
+    let tmp = TempDir::new("altered-dq");
+    let dir = tmp.path();
+    setup_files(dir);
+    let o = run(
+        dir,
+        &[
+            "disqualify",
+            "--ledger",
+            "ledger",
+            "--registry",
+            "registry.json",
+            "--family",
+            "ticket.priority",
+            "--tier",
+            "system_one",
+            "--reason",
+            "operator",
+            "--evidence",
+            "a-1",
+            "--detail",
+            "operator review",
+        ],
+        None,
+    );
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let dq = stdout_json(&o);
+    let digests = altered_line(
+        &dir.join("ledger/disqualifications.jsonl"),
+        0,
+        "operator review",
+        "operator reviewed",
+    );
+    assert_refused_naming(
+        &refusal_issues(&run(dir, &plan_args, None)),
+        "disqualifications.jsonl:1",
+        dq["disqualification_id"].as_str().unwrap(),
+        &digests,
+    );
+
+    let tmp = TempDir::new("altered-route");
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    let o = run(dir, &route_cmd("invoice.json", Some("ledger")), None);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let stored: Value = serde_json::from_str(&lines(&dir.join("ledger/routes.jsonl"))[0]).unwrap();
+    let digests = altered_line(
+        &dir.join("ledger/routes.jsonl"),
+        0,
+        "\"assigned_tier\":\"specialized-slm\"",
+        "\"assigned_tier\":\"system-1\"",
+    );
+    let before = std::fs::read(dir.join("ledger/routes.jsonl")).unwrap();
+    assert_refused_naming(
+        &refusal_issues(&run(dir, &route_cmd("generate.json", Some("ledger")), None)),
+        "routes.jsonl:1",
+        stored["route_id"].as_str().unwrap(),
+        &digests,
+    );
+    assert_eq!(
+        std::fs::read(dir.join("ledger/routes.jsonl")).unwrap(),
+        before
+    );
+}
+
+const ATLAS_EXPORT_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/model-atlas-export-2026.12.16-2.json"
+);
+const FIXED_NOW: &str = "2026-12-16T12:00:00Z";
+
+fn canary_route_key(provider_id: &str, wire_id: &str, question_id: &str) -> String {
+    tier_drop_core::canonical_json(&serde_json::json!({
+        "cache_state": "cold",
+        "endpoint": "POST /v1/systemone",
+        "identity": {
+            "build": "trained decision head",
+            "model": null,
+            "reasoning": { "level": "provider_default", "param": null },
+            "route": { "provider_id": provider_id, "wire_id": wire_id }
+        },
+        "question_id": question_id,
+        "scoring": "trained_head",
+        "source_sha256": "e".repeat(64),
+        "split": "sealed_holdout",
+        "structured_output": "json_schema",
+        "temperature": null
+    }))
+}
+
+fn canary_row(key: &str, state: &str, reason: Value, outcome: &str) -> Value {
+    serde_json::json!({
+        "route_key": key,
+        "state": state,
+        "streak": 0,
+        "quarantine_reason": reason,
+        "outcome": outcome,
+        "now": "2026-12-16T09:00:00Z"
+    })
+}
+
+fn freshness_dir(name: &str) -> TempDir {
+    let tmp = TempDir::new(name);
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    std::fs::copy(ATLAS_EXPORT_FIXTURE, dir.join("export.json")).unwrap();
+    let mut registry: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("registry.json")).unwrap()).unwrap();
+    registry["schema_version"] = serde_json::json!("tier-drop.registry/3");
+    for model in registry["models"].as_array_mut().unwrap() {
+        let route = match model["id"].as_str() {
+            Some("qwen-3.8-27b") => "route.omlx-mbp.qwen3-8-27b-oq4e-mtp",
+            Some("deepseek-4.1-flash") => "route.deepseek.deepseek-flash",
+            _ => continue,
+        };
+        model["atlas_route"] = serde_json::json!(format!("model-atlas:{route}@2026.12.16-2"));
+    }
+    std::fs::write(dir.join("registry3.json"), registry.to_string()).unwrap();
+    let rows = serde_json::json!([
+        canary_row(
+            &canary_route_key("omlx-mbp", "qwen3.8-27b-oq4e-mtp", "q-1"),
+            "quarantined",
+            serde_json::json!("drift"),
+            "drift"
+        ),
+        canary_row(
+            &canary_route_key("omlx-mbp-test", "clef-flash", "q-1"),
+            "quarantined",
+            serde_json::json!("never_qualified"),
+            "pass"
+        ),
+        canary_row(
+            &canary_route_key("nowhere", "no-such-wire", "q-2"),
+            "quarantined",
+            serde_json::json!("stale"),
+            "stale"
+        ),
+        canary_row(
+            &canary_route_key("omlx-mbp-test", "s1-mini", "q-1"),
+            "qualified",
+            Value::Null,
+            "pass"
+        ),
+    ]);
+    std::fs::write(
+        dir.join("status.json"),
+        serde_json::to_string_pretty(&rows).unwrap(),
+    )
+    .unwrap();
+    tmp
+}
+
+fn freshness_args<'a>(command: &'a str, status: &'a str) -> Vec<&'a str> {
+    vec![
+        command,
+        "--task",
+        "classify.json",
+        "--registry",
+        "registry3.json",
+        "--ledger",
+        "ledger",
+        "--atlas-export",
+        "export.json",
+        "--canary-status",
+        status,
+        "--now",
+        FIXED_NOW,
+    ]
+}
+
+#[test]
+fn quarantined_route_is_listed_never_dropped() {
+    let tmp = freshness_dir("quarantine");
+    let dir = tmp.path();
+    let o = run(dir, &freshness_args("route", "status.json"), None);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let record: Value = serde_json::from_str(&lines(&dir.join("ledger/routes.jsonl"))[0]).unwrap();
+    assert_eq!(record["schema_version"], "tier-drop.route_record/3");
+    assert_eq!(record["decided_at"], FIXED_NOW);
+    let freshness = &record["freshness"];
+    assert_eq!(freshness["now"], FIXED_NOW);
+    let listed: Vec<(Value, Value, Value, Value)> = freshness["quarantined"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|q| {
+            (
+                q["wire_id"].clone(),
+                q["route_id"].clone(),
+                q["model_ids"].clone(),
+                q["reason"].clone(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        vec![
+            (
+                serde_json::json!("qwen3.8-27b-oq4e-mtp"),
+                serde_json::json!("route.omlx-mbp.qwen3-8-27b-oq4e-mtp"),
+                serde_json::json!(["qwen-3.8-27b"]),
+                serde_json::json!("drift"),
+            ),
+            (
+                serde_json::json!("clef-flash"),
+                serde_json::json!("route.omlx-mbp-test.clef-flash"),
+                serde_json::json!([]),
+                serde_json::json!("never_qualified"),
+            ),
+            (
+                serde_json::json!("no-such-wire"),
+                Value::Null,
+                serde_json::json!([]),
+                serde_json::json!("stale"),
+            ),
+        ]
+    );
+    assert!(!record.to_string().contains("s1-mini"));
+    let stale = freshness["stale"].as_array().unwrap();
+    assert_eq!(stale.len(), 1, "{stale:?}");
+    assert_eq!(stale[0]["model_id"], "deepseek-4.1-flash");
+    assert_eq!(stale[0]["route_id"], "route.deepseek.deepseek-flash");
+    assert_eq!(stale[0]["age_days"], 44);
+    let decide = run(dir, &freshness_args("decide", "status.json"), None);
+    assert_eq!(
+        code(&decide),
+        0,
+        "{}",
+        String::from_utf8_lossy(&decide.stdout)
+    );
+    let decision = stdout_json(&decide);
+    assert_eq!(decision["schema_version"], "tier-drop.routing_decision/4");
+    assert_eq!(
+        decision["freshness"]["quarantined"],
+        freshness["quarantined"]
+    );
+
+    let mut rows: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("status.json")).unwrap()).unwrap();
+    rows[0]["quarantine_reason"] = Value::Null;
+    std::fs::write(dir.join("broken.json"), rows.to_string()).unwrap();
+    let issues = refusal_issues(&run(dir, &freshness_args("route", "broken.json"), None));
+    assert_eq!(issues[0]["code"], "canary_status_malformed");
+    assert!(issues[0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("no quarantine_reason"));
+}
+
+#[test]
+fn canary_status_file_missing_is_refused() {
+    let tmp = freshness_dir("canary-missing");
+    let dir = tmp.path();
+    std::fs::create_dir_all(dir.join("a-directory")).unwrap();
+    for named in ["missing-status.json", "a-directory"] {
+        let o = run(dir, &freshness_args("route", named), None);
+        assert_eq!(code(&o), 1, "{named}");
+        let out = stdout_json(&o);
+        assert_eq!(out["error"]["code"], "file_unreadable", "{out}");
+        let message = out["error"]["message"].as_str().unwrap();
+        assert!(message.contains("canary status"), "{message}");
+        assert!(message.contains(named), "{message}");
+        assert!(!dir.join("ledger/routes.jsonl").exists());
+    }
+    let o = run(dir, &freshness_args("decide", "missing-status.json"), None);
+    assert_eq!(stdout_json(&o)["error"]["code"], "file_unreadable");
+    assert!(!dir.join("ledger/decisions.jsonl").exists());
+}
+
+#[test]
+fn route_names_an_atlas_route_only_with_the_export() {
+    let tmp = freshness_dir("export-required");
+    let dir = tmp.path();
+    let o = run(
+        dir,
+        &[
+            "route",
+            "--task",
+            "classify.json",
+            "--registry",
+            "registry3.json",
+            "--now",
+            FIXED_NOW,
+        ],
+        None,
+    );
+    assert_eq!(code(&o), 1);
+    assert_eq!(stdout_json(&o)["error"]["code"], "atlas_export_required");
+    for bad in ["2026-12-16T12:00:00+00:00", "2026-12-16T12:00:00"] {
+        let o = run(
+            dir,
+            &[
+                "route",
+                "--task",
+                "classify.json",
+                "--registry",
+                "registry.json",
+                "--now",
+                bad,
+            ],
+            None,
+        );
+        assert_eq!(code(&o), 2, "{bad}");
+    }
 }
