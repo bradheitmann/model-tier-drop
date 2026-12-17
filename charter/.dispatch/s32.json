@@ -1,0 +1,8 @@
+{
+  "base_commit": "3130ff92f7f0b66576bedcd4d3ae29b74fde942e",
+  "brief_sha256": "6b50014c601ff55ee10897b9ac835b7831ebb14518c7d2d86d74b82dea71443b",
+  "done_sha256": "10049e6965453e7b80775046d57b7ab8fffcdb8b2563e6ab20f6f7c79ad9f9c9",
+  "owner": "PM-MODEL-TIER-DROP",
+  "schema_version": "charter.dispatch/1",
+  "slice": "s32"
+}
