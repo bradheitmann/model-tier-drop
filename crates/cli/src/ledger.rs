@@ -13,7 +13,7 @@ use clap::ValueEnum;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
-use tier_drop_core::{canonical_json, record_sha256};
+use tier_drop_core::{canonical_json, record_sha256, Issue};
 
 use crate::CliError;
 
@@ -178,6 +178,57 @@ impl Ledger {
                 })
             })
             .collect()
+    }
+
+    pub fn read_sealed<T: DeserializeOwned>(
+        &self,
+        kind: Kind,
+        id_field: &str,
+    ) -> Result<Vec<T>, CliError> {
+        let mut issues = Vec::new();
+        let mut records = Vec::new();
+        for (n, line) in self.lines(kind)? {
+            let value: Value = serde_json::from_str(&line).map_err(|e| {
+                CliError::new(
+                    "ledger_line_unreadable",
+                    format!("{}:{n}: {e}", kind.file_name()),
+                )
+            })?;
+            let id = value
+                .get(id_field)
+                .and_then(Value::as_str)
+                .unwrap_or("(none)")
+                .to_string();
+            let computed = record_sha256(&value);
+            match value.get("record_sha256").and_then(Value::as_str) {
+                Some(stored) if stored == computed => {}
+                Some(stored) => issues.push(Issue {
+                    code: "record_sha256_mismatch".to_string(),
+                    message: format!(
+                        "{}:{n} {id_field} {id}: record_sha256 is {stored}, but the record recomputes to {computed}; the record was altered after it was sealed",
+                        kind.file_name()
+                    ),
+                }),
+                None => issues.push(Issue {
+                    code: "record_sha256_missing".to_string(),
+                    message: format!(
+                        "{}:{n} {id_field} {id}: the record carries no record_sha256, so it cannot be checked; it recomputes to {computed}",
+                        kind.file_name()
+                    ),
+                }),
+            }
+            records.push(serde_json::from_value(value).map_err(|e| {
+                CliError::new(
+                    "ledger_line_unreadable",
+                    format!("{}:{n}: {e}", kind.file_name()),
+                )
+            })?);
+        }
+        if issues.is_empty() {
+            Ok(records)
+        } else {
+            Err(CliError::Issues(issues))
+        }
     }
 
     /// Whether any record of `kind` has `field == value`.

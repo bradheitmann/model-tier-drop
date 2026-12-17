@@ -13,6 +13,8 @@ pub const POLICY_DEFAULT_JSON: &str = include_str!("../../../registry/policy.def
 pub const POLICY_V1: &str = "tier-drop.policy/1";
 pub const POLICY_V2: &str = "tier-drop.policy/2";
 pub const POLICY_V3: &str = "tier-drop.policy/3";
+pub const POLICY_V4: &str = "tier-drop.policy/4";
+pub const REJECT_STALE_DEFAULT: bool = false;
 pub const S1_MIN_ACCURACY_LOWER_GUESS: &str = "0.8";
 pub const S1_MIN_COVERAGE_GUESS: &str = "0.9";
 pub const DECISION_EVIDENCE_REQUIRED_GUESS: bool = false;
@@ -49,6 +51,8 @@ pub struct Policy {
     pub holdout: HoldoutPolicy,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_evidence: Option<DecisionEvidencePolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freshness: Option<FreshnessPolicy>,
 }
 
 impl Policy {
@@ -57,6 +61,18 @@ impl Policy {
             .clone()
             .unwrap_or_else(decision_evidence_guess)
     }
+
+    pub fn freshness(&self) -> FreshnessPolicy {
+        self.freshness.clone().unwrap_or(FreshnessPolicy {
+            reject_stale: REJECT_STALE_DEFAULT,
+        })
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct FreshnessPolicy {
+    pub reject_stale: bool,
 }
 
 pub fn decision_evidence_guess() -> DecisionEvidencePolicy {
@@ -232,6 +248,8 @@ struct PolicyFile {
     holdout: HoldoutPolicy,
     #[serde(default)]
     decision_evidence: Option<DecisionEvidencePolicy>,
+    #[serde(default)]
+    freshness: Option<FreshnessPolicy>,
 }
 
 impl TryFrom<PolicyFile> for Policy {
@@ -255,6 +273,14 @@ impl TryFrom<PolicyFile> for Policy {
                 format!("a {version} policy cannot carry decision_evidence; set schema_version to {POLICY_V3}")
             })
         };
+        let carries_freshness = |version: &str| {
+            f.freshness.as_ref().map(|_| {
+                format!(
+                    "a {version} policy cannot carry freshness; set schema_version to {POLICY_V4}"
+                )
+            })
+        };
+        let decision_evidence_shape = "decision_evidence ({ \"required\", \"min_accuracy_lower\", \"min_coverage\", \"question_for_family\" })";
         let mut problems: Vec<String> = Vec::new();
         match f.schema_version.as_str() {
             POLICY_V1 => {
@@ -272,6 +298,7 @@ impl TryFrom<PolicyFile> for Policy {
                     ));
                 }
                 problems.extend(carries_decision_evidence(POLICY_V1));
+                problems.extend(carries_freshness(POLICY_V1));
             }
             POLICY_V2 => {
                 let missing = v2_missing();
@@ -282,13 +309,12 @@ impl TryFrom<PolicyFile> for Policy {
                     ));
                 }
                 problems.extend(carries_decision_evidence(POLICY_V2));
+                problems.extend(carries_freshness(POLICY_V2));
             }
             POLICY_V3 => {
                 let mut missing = v2_missing();
                 if f.decision_evidence.is_none() {
-                    missing.push(
-                        "decision_evidence ({ \"required\", \"min_accuracy_lower\", \"min_coverage\", \"question_for_family\" })",
-                    );
+                    missing.push(decision_evidence_shape);
                 }
                 if !missing.is_empty() {
                     problems.push(format!(
@@ -296,9 +322,25 @@ impl TryFrom<PolicyFile> for Policy {
                         missing.join(" and ")
                     ));
                 }
+                problems.extend(carries_freshness(POLICY_V3));
+            }
+            POLICY_V4 => {
+                let mut missing = v2_missing();
+                if f.decision_evidence.is_none() {
+                    missing.push(decision_evidence_shape);
+                }
+                if f.freshness.is_none() {
+                    missing.push("freshness ({ \"reject_stale\": true | false })");
+                }
+                if !missing.is_empty() {
+                    problems.push(format!(
+                        "a {POLICY_V4} policy requires {}",
+                        missing.join(" and ")
+                    ));
+                }
             }
             other => problems.push(format!(
-                "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1}, {POLICY_V2} and {POLICY_V3}; a newer version needs a newer tier-drop"
+                "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1}, {POLICY_V2}, {POLICY_V3} and {POLICY_V4}; a newer version needs a newer tier-drop"
             )),
         }
         if let Some(de) = &f.decision_evidence {
@@ -327,6 +369,7 @@ impl TryFrom<PolicyFile> for Policy {
             prefer_local: f.prefer_local,
             holdout: f.holdout,
             decision_evidence: f.decision_evidence,
+            freshness: f.freshness,
         })
     }
 }
@@ -356,7 +399,14 @@ mod tests {
         let p = Policy::default();
         let file: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
         assert_eq!(serde_json::to_value(&p).unwrap(), file);
-        assert_eq!(p.schema_version, "tier-drop.policy/3");
+        assert_eq!(p.schema_version, "tier-drop.policy/4");
+        assert_eq!(
+            p.freshness,
+            Some(FreshnessPolicy {
+                reject_stale: false
+            })
+        );
+        assert!(!p.freshness().reject_stale);
         let de = p.decision_evidence();
         assert_eq!(Some(&de), p.decision_evidence.as_ref());
         assert_eq!(de, decision_evidence_guess());
@@ -410,8 +460,11 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
         v["schema_version"] = json!(version);
         v["disqualify"] = disqualify;
-        if version != POLICY_V3 {
+        if version != POLICY_V3 && version != POLICY_V4 {
             v.as_object_mut().unwrap().remove("decision_evidence");
+        }
+        if version != POLICY_V4 {
+            v.as_object_mut().unwrap().remove("freshness");
         }
         v
     }
@@ -543,8 +596,9 @@ mod tests {
         v["disqualify"]["confidence"] = json!(0.95);
         refusal(v);
         let mut v: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
-        v["schema_version"] = json!("tier-drop.policy/4");
+        v["schema_version"] = json!("tier-drop.policy/5");
         let e = refusal(v);
+        assert!(e.contains("tier-drop.policy/5"), "{e}");
         assert!(e.contains("tier-drop.policy/4"), "{e}");
     }
 }

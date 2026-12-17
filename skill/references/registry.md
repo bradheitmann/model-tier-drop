@@ -85,6 +85,16 @@ These are measurements over a stated window, not targets or vendor claims. Compu
 
 Embedding models are helpers, not a tier. They are listed separately and can never be routing candidates. An embedding id reused as a model id is rejected.
 
+## Atlas route (`tier-drop.registry/3`)
+
+A `/3` model may name the model-atlas route it is called through as `atlas_route`: `model-atlas:<route id>@<export_version>`, for example `model-atlas:route.omlx-mbp.qwen3-8-27b-oq4e-mtp@2026.12.16-2`. Copy the route id from the export's `records[].id`; never derive one by hand. A `/1` or `/2` registry that carries `atlas_route` is refused with `atlas_route_requires_registry_v3`, and a value of another form with `atlas_route_malformed`. An explicit `kind` on a `/1` or `/2` model is refused with `kind_requires_registry_v3` even when its value is `model`.
+
+`tier-drop route` and `tier-drop decide` read route freshness only when given the pinned export (`--atlas-export FILE`); a registry that names an `atlas_route` without it is refused with `atlas_export_required`. For each model with an `atlas_route`, the export must carry that route at the same export version (`atlas_route_version_mismatch`, `atlas_route_unresolved`), the route must state `last_verified` and `freshness_days` (a route without either is refused with `atlas_route_malformed`; no default is applied and the card's `freshness_days` is never read), and, when the model has an `atlas_ref`, the route's `card` must be that card (`atlas_card_mismatch`, naming both; a route with no card does not match). A route is stale when the UTC date of the command's `now` minus `last_verified` is more than `freshness_days` whole days: on the date `last_verified` + `freshness_days` it is still fresh, and the next day it is stale. A model with no `atlas_route` is listed as `freshness_unknown` (`no_atlas_route`). Deterministic tools are not listed.
+
+`--canary-status FILE` reads the JSON that `mister-clean canary status --ledger <ledger> --json` prints (mister-clean 2f725e6). The harness runs mister-clean and acts on its exit code; `tier-drop` never runs it. Each quarantined row is listed with its reason (`never_qualified`, `drift` or `stale`), its provider and wire id, and the export route that joins on `provider.<provider_id>` plus the exact `provider_model_id` (null when none or several join). A named file that is missing or unreadable is refused with `file_unreadable`, naming the path.
+
+Policy `/4` adds `freshness.reject_stale` (default `false`): stale routes are listed and routing continues. When it is `true`, `route` and `decide` refuse with one `route_stale` issue per stale route. Policies `/1` to `/3` read as `reject_stale: false`.
+
 ## Validation
 
 `validate_registry` rejects: duplicate ids; an unknown `deployment_id`; a tier-1 model with a non-decision shape or with no shapes listed; a `specialised` or `tailored` model with empty `families`; empty `reasoning_levels`; negative cost; an embedding model id reused as a model id. Fix every issue before routing.

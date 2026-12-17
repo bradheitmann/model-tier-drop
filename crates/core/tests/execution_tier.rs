@@ -493,7 +493,7 @@ fn frontier_elite_is_never_offered_by_plan_next_or_adjacent() {
         .retain(|m| m["tier"] != "cheap_generalist");
     let at_frontier = registry_of(v);
     assert_elite_premises(&at_frontier, &task);
-    match plan_next(&task, &at_frontier, &[], &[], &policy) {
+    match plan_next(&task, &at_frontier, &[], &[], &policy, now()) {
         Plan::Try {
             tier, candidates, ..
         } => {
@@ -518,7 +518,7 @@ fn frontier_elite_is_never_offered_by_plan_next_or_adjacent() {
         model_id: "deepseek-4.1-flash".to_string(),
         reasoning_level: "none".to_string(),
     };
-    let moves = adjacent(&from, &task, &r, &[], &policy);
+    let moves = adjacent(&from, &task, &r, &[], &policy, now());
     assert_eq!(moves.issues, vec![]);
     let up: Vec<&str> = moves
         .moves
@@ -561,7 +561,7 @@ fn frontier_elite_is_never_a_composition_helper() {
         })
         .collect();
     assert_eq!(tried.len(), 6);
-    let candidates = match plan_next(&task, &r, &[], &tried, &policy) {
+    let candidates = match plan_next(&task, &r, &[], &tried, &policy, now()) {
         Plan::Try {
             tier, candidates, ..
         } => {
@@ -598,7 +598,7 @@ fn a_recorded_attempt_on_frontier_elite_is_still_ranked() {
     let task = generate_task();
     let r = fixture();
     let a = attempt(&task, "a-elite", "frontier", "elite-open-1", "none");
-    let d = decide(&task, &r, &[], &[a], &Policy::default());
+    let d = decide(&task, &r, &[], &[a], &Policy::default(), None, now()).unwrap();
     let ranked: Vec<&str> = d.ranking.iter().map(|e| e.attempt_id.as_str()).collect();
     assert_eq!(ranked, vec!["a-elite"]);
 }
@@ -612,7 +612,7 @@ fn deterministic_tool_serves_a_code_task_in_system_one() {
         .iter()
         .any(|i| i.code == "tier1_non_decision_shape" && i.message.contains("jev-any-shape")));
     assert!(r.model("jev-any-shape").unwrap().fits(&task));
-    match plan_next(&task, &r, &[], &[], &Policy::default()) {
+    match plan_next(&task, &r, &[], &[], &Policy::default(), now()) {
         Plan::Try {
             tier,
             candidates,
@@ -641,7 +641,7 @@ fn decision_model_never_serves_a_non_decision_task_without_a_tool() {
     let r = registry_of(v);
     assert!(r.model("jev-any-shape").unwrap().fits(&task));
     assert!(r.models.iter().all(|m| !m.is_deterministic_tool()));
-    match plan_next(&task, &r, &[], &[], &Policy::default()) {
+    match plan_next(&task, &r, &[], &[], &Policy::default(), now()) {
         Plan::Try {
             tier,
             candidates,
@@ -667,6 +667,7 @@ fn decision_model_never_serves_a_non_decision_task_without_a_tool() {
         &r,
         &[],
         &Policy::default(),
+        now(),
     );
     assert!(moves
         .moves
@@ -680,12 +681,75 @@ fn without_a_tool_in_the_registry_system_one_behaves_as_before() {
     let example = Registry::example();
     let without_tool = registry_of(without_model(fixture_value(), "codemod-tool"));
     let policy = Policy::default();
-    let before = plan_next(&task, &example, &[], &[], &policy);
-    let after = plan_next(&task, &without_tool, &[], &[], &policy);
+    let before = plan_next(&task, &example, &[], &[], &policy, now());
+    let after = plan_next(&task, &without_tool, &[], &[], &policy, now());
     let skip_of = |p: &Plan| match p {
         Plan::Try { skipped, .. } => skipped[0].clone(),
         other => panic!("{other:?}"),
     };
     assert_eq!(skip_of(&before), skip_of(&after));
     assert_eq!(skip_of(&before).detail, SHAPE_MISMATCH_DETAIL);
+}
+
+fn now() -> tier_drop_core::UtcInstant {
+    tier_drop_core::UtcInstant::parse("2026-12-16T12:00:00Z").expect("a fixed UTC instant")
+}
+
+#[test]
+fn explicit_kind_model_on_v2_is_refused() {
+    for version in ["tier-drop.registry/1", "tier-drop.registry/2"] {
+        let mut v = relabel_without_v3_fields(example_value(), version);
+        let i = model_index(&v, "jev");
+        v["models"][i]["kind"] = json!("model");
+        let r = registry_of(v);
+        let issues = validate_registry(&r);
+        assert_eq!(issues.len(), 1, "{version}: {issues:?}");
+        assert_eq!(issues[0].code, "kind_requires_registry_v3");
+        assert!(issues[0].message.contains(version), "{}", issues[0].message);
+    }
+    let mut v3 = fixture_value();
+    let i = model_index(&v3, "jev");
+    v3["models"][i]["kind"] = json!("model");
+    assert_eq!(codes(&registry_of(v3)), Vec::<String>::new());
+}
+
+#[test]
+fn atlas_route_is_a_v3_field_with_an_export_route_id() {
+    let route = "model-atlas:route.omlx-mini.mini-jev@2026.12.16-2";
+    let mut v3 = fixture_value();
+    let i = model_index(&v3, "jev");
+    v3["models"][i]["atlas_route"] = json!(route);
+    let r = registry_of(v3.clone());
+    assert_eq!(codes(&r), Vec::<String>::new());
+    let jev = r.model("jev").unwrap();
+    assert_eq!(jev.atlas_route_id(), Some("route.omlx-mini.mini-jev"));
+    assert_eq!(jev.atlas_route_export_version(), Some("2026.12.16-2"));
+    assert_eq!(
+        serde_json::to_value(&r).unwrap()["models"][i]["atlas_route"],
+        json!(route)
+    );
+    for malformed in [
+        "route.omlx-mini.mini-jev@2026.12.16-2",
+        "model-atlas:jev@2026.12.16-2",
+        "model-atlas:route.omlx-mini.Mini-jev@2026.12.16-2",
+        "model-atlas:route.omlx-mini.mini-jev",
+    ] {
+        let mut v = fixture_value();
+        v["models"][i]["atlas_route"] = json!(malformed);
+        assert_eq!(
+            codes(&registry_of(v)),
+            vec!["atlas_route_malformed".to_string()],
+            "{malformed}"
+        );
+    }
+    for version in ["tier-drop.registry/1", "tier-drop.registry/2"] {
+        let mut v = relabel_without_v3_fields(example_value(), version);
+        let j = model_index(&v, "jev");
+        v["models"][j]["atlas_route"] = json!(route);
+        assert_eq!(
+            codes(&registry_of(v)),
+            vec!["atlas_route_requires_registry_v3".to_string()],
+            "{version}"
+        );
+    }
 }

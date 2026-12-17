@@ -6,14 +6,16 @@ use serde::{Deserialize, Deserializer, Serialize};
 use crate::attempt::{check_floors, Attempt, FloorResult, Outcome};
 use crate::candidate::Candidate;
 use crate::canonical::{accepted_schema_version, seal, short_id};
-use crate::disqualification::Disqualification;
+use crate::disqualification::{misbound_disqualifications, Disqualification};
+use crate::freshness::{assess, RouteFacts, RouteFreshness};
 use crate::money::{declared, priced_first, read_cost};
 use crate::plan::{in_force_ids, ladder, structural_skip, tiers_considered};
 use crate::policy::Policy;
 use crate::qos::qos_gate;
-use crate::registry::Registry;
+use crate::registry::{Issue, Registry};
 use crate::task::{Review, Task};
 use crate::tier::Tier;
+use crate::utc::UtcInstant;
 
 /// What happened to a tier for this task.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -175,6 +177,7 @@ impl<'de> Deserialize<'de> for UnmeasuredEntry {
 pub const ROUTING_DECISION_V1: &str = "tier-drop.routing_decision/1";
 pub const ROUTING_DECISION_V2: &str = "tier-drop.routing_decision/2";
 pub const ROUTING_DECISION_V3: &str = "tier-drop.routing_decision/3";
+pub const ROUTING_DECISION_V4: &str = "tier-drop.routing_decision/4";
 /// Schema version written on every `RoutingDecision` record.
 pub const ROUTING_DECISION_SCHEMA_VERSION: &str = ROUTING_DECISION_V3;
 
@@ -191,12 +194,13 @@ fn accepted_routing_decision_version<'de, D: serde::Deserializer<'de>>(
             ROUTING_DECISION_V1,
             ROUTING_DECISION_V2,
             ROUTING_DECISION_V3,
+            ROUTING_DECISION_V4,
         ],
     )
 }
 
 /// The routing record left behind every task.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RoutingDecision {
     /// Record schema version; defaults to `tier-drop.routing_decision/1` when omitted on input.
@@ -223,6 +227,8 @@ pub struct RoutingDecision {
     pub unmeasured: Vec<UnmeasuredEntry>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unpriced: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freshness: Option<RouteFreshness>,
     /// The task's review profile.
     pub review: Review,
     /// `record_sha256` of the policy used.
@@ -232,6 +238,71 @@ pub struct RoutingDecision {
     /// SHA-256 over the canonical JSON without this field.
     #[serde(default)]
     pub record_sha256: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RoutingDecisionFile {
+    #[serde(
+        default = "default_routing_decision_schema_version",
+        deserialize_with = "accepted_routing_decision_version"
+    )]
+    schema_version: String,
+    decision_id: String,
+    task_id: String,
+    family: String,
+    ladder: Vec<Tier>,
+    tiers: Vec<TierRecord>,
+    winner: Option<Winner>,
+    ranking: Vec<RankEntry>,
+    #[serde(default)]
+    unmeasured: Vec<UnmeasuredEntry>,
+    #[serde(default)]
+    unpriced: Vec<String>,
+    #[serde(default)]
+    freshness: Option<RouteFreshness>,
+    review: Review,
+    policy_sha256: String,
+    decided_at: String,
+    #[serde(default)]
+    record_sha256: String,
+}
+
+impl<'de> Deserialize<'de> for RoutingDecision {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<RoutingDecision, D::Error> {
+        let f = RoutingDecisionFile::deserialize(deserializer)?;
+        match (f.schema_version.as_str(), f.freshness.is_some()) {
+            (ROUTING_DECISION_V4, false) => {
+                return Err(serde::de::Error::custom(format!(
+                "a {ROUTING_DECISION_V4} record requires freshness; an older record carries none"
+            )))
+            }
+            (ROUTING_DECISION_V1 | ROUTING_DECISION_V2 | ROUTING_DECISION_V3, true) => {
+                return Err(serde::de::Error::custom(format!(
+                    "a {} record cannot carry freshness; it belongs to {ROUTING_DECISION_V4}",
+                    f.schema_version
+                )))
+            }
+            _ => {}
+        }
+        Ok(RoutingDecision {
+            schema_version: f.schema_version,
+            decision_id: f.decision_id,
+            task_id: f.task_id,
+            family: f.family,
+            ladder: f.ladder,
+            tiers: f.tiers,
+            winner: f.winner,
+            ranking: f.ranking,
+            unmeasured: f.unmeasured,
+            unpriced: f.unpriced,
+            freshness: f.freshness,
+            review: f.review,
+            policy_sha256: f.policy_sha256,
+            decided_at: f.decided_at,
+            record_sha256: f.record_sha256,
+        })
+    }
 }
 
 enum Standing {
@@ -314,7 +385,16 @@ pub fn decide(
     disqualifications: &[Disqualification],
     attempts: &[Attempt],
     policy: &Policy,
-) -> RoutingDecision {
+    routes: Option<&RouteFacts>,
+    now: UtcInstant,
+) -> Result<RoutingDecision, Vec<Issue>> {
+    let misbound = misbound_disqualifications(disqualifications, task, registry);
+    if !misbound.is_empty() {
+        return Err(misbound);
+    }
+    let freshness = routes
+        .map(|facts| assess(registry, facts, policy, now))
+        .transpose()?;
     let lad = ladder(task, registry, policy);
     let gate = qos_gate(registry, task, policy);
     let resolved: Vec<Attempt> = attempts
@@ -479,8 +559,12 @@ pub fn decide(
         .max()
         .unwrap_or(task.created_at.as_str())
         .to_string();
+    let schema_version = match freshness {
+        Some(_) => ROUTING_DECISION_V4,
+        None => ROUTING_DECISION_SCHEMA_VERSION,
+    };
     let mut d = RoutingDecision {
-        schema_version: ROUTING_DECISION_SCHEMA_VERSION.to_string(),
+        schema_version: schema_version.to_string(),
         decision_id: short_id("rd-", &format!("{}|{}", task.task_id, ids.join("|"))),
         task_id: task.task_id.clone(),
         family: task.family.clone(),
@@ -490,13 +574,14 @@ pub fn decide(
         ranking: ranking.into_iter().map(|(_, e)| e).collect(),
         unmeasured: unmeasured.into_iter().map(|(_, u)| u).collect(),
         unpriced,
+        freshness,
         review: task.review.clone(),
         policy_sha256: seal(policy),
         decided_at,
         record_sha256: String::new(),
     };
     d.record_sha256 = seal(&d);
-    d
+    Ok(d)
 }
 
 #[cfg(test)]
@@ -504,7 +589,9 @@ mod tests {
     use super::*;
     use crate::canonical::record_sha256;
     use crate::disqualification::DisqualificationReason;
-    use crate::testutil::{attempt, bad, good, single, split_for, task_classify, task_generate};
+    use crate::testutil::{
+        attempt, bad, good, now, single, split_for, task_classify, task_generate,
+    };
 
     fn scored(t: &Task, id: &str, model: &str, q: f64, cost: u64, latency: u64) -> Attempt {
         let mut a = attempt(
@@ -528,7 +615,16 @@ mod tests {
         let t = task_generate();
         let a = scored(&t, "a-dear", "glm-5.3-flash", 0.95, 10_000, 100);
         let b = scored(&t, "b-cheap", "qwen-3.8-27b", 0.94, 2_000, 900);
-        let d = decide(&t, &Registry::example(), &[], &[a, b], &Policy::default());
+        let d = decide(
+            &t,
+            &Registry::example(),
+            &[],
+            &[a, b],
+            &Policy::default(),
+            None,
+            now(),
+        )
+        .unwrap();
         assert_eq!(order(&d), vec!["b-cheap", "a-dear"]);
         assert_eq!(d.winner.as_ref().unwrap().attempt_id, "b-cheap");
     }
@@ -538,7 +634,16 @@ mod tests {
         let t = task_generate();
         let a = scored(&t, "a-slow", "qwen-3.8-27b", 0.95, 10_000, 900);
         let b = scored(&t, "b-fast", "glm-5.3-flash", 0.94, 10_500, 200);
-        let d = decide(&t, &Registry::example(), &[], &[a, b], &Policy::default());
+        let d = decide(
+            &t,
+            &Registry::example(),
+            &[],
+            &[a, b],
+            &Policy::default(),
+            None,
+            now(),
+        )
+        .unwrap();
         assert_eq!(order(&d), vec!["b-fast", "a-slow"]);
     }
 
@@ -547,7 +652,16 @@ mod tests {
         let t = task_generate();
         let a = scored(&t, "a-best", "glm-5.3-flash", 0.99, 50_000, 900);
         let b = scored(&t, "b-cheap", "qwen-3.8-27b", 0.92, 1_000, 100);
-        let d = decide(&t, &Registry::example(), &[], &[a, b], &Policy::default());
+        let d = decide(
+            &t,
+            &Registry::example(),
+            &[],
+            &[a, b],
+            &Policy::default(),
+            None,
+            now(),
+        )
+        .unwrap();
         assert_eq!(order(&d), vec!["a-best", "b-cheap"]);
     }
 
@@ -564,7 +678,10 @@ mod tests {
             &[],
             &[below, clears],
             &Policy::default(),
-        );
+            None,
+            now(),
+        )
+        .unwrap();
         assert_eq!(order(&d), vec!["clears"]);
         assert_eq!(d.winner.as_ref().unwrap().attempt_id, "clears");
         assert!(d.winner.as_ref().unwrap().floor_result.passed);
@@ -581,7 +698,10 @@ mod tests {
             &[],
             &[frontier, cheap],
             &Policy::default(),
-        );
+            None,
+            now(),
+        )
+        .unwrap();
         let w = d.winner.as_ref().unwrap();
         assert_eq!(w.attempt_id, "t3");
         assert_eq!(w.score.latency_ms, 900);
@@ -640,7 +760,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dq.reason, DisqualificationReason::FloorsNotMet);
-        let d = decide(&t, &r, std::slice::from_ref(&dq), &failed, &p);
+        let d = decide(&t, &r, std::slice::from_ref(&dq), &failed, &p, None, now()).unwrap();
         assert!(d.winner.is_none());
         assert!(d.ranking.is_empty());
         assert!(d.tiers.iter().all(|x| x.status != TierStatus::Selected));
@@ -671,7 +791,7 @@ mod tests {
             good(),
         );
         ok.cost_micro_usd = Some(1_000);
-        let d = decide(&t, &r, std::slice::from_ref(&dq), &[ok], &p);
+        let d = decide(&t, &r, std::slice::from_ref(&dq), &[ok], &p, None, now()).unwrap();
         assert!(d.winner.is_none());
     }
 
@@ -680,18 +800,27 @@ mod tests {
         let t = task_classify();
         let r = Registry::example();
         let p = Policy::default();
-        let d = decide(&t, &r, &[], &[], &p);
+        let d = decide(&t, &r, &[], &[], &p, None, now()).unwrap();
         assert_eq!(d.decided_at, t.created_at);
         assert!(d.winner.is_none());
         assert_eq!(d.ladder, Tier::ladder_default());
-        assert_eq!(d, decide(&t, &r, &[], &[], &p));
+        assert_eq!(d, decide(&t, &r, &[], &[], &p, None, now()).unwrap());
     }
 
     #[test]
     fn decide_record_carries_schema_version_inside_the_hash() {
         let t = task_generate();
         let a = scored(&t, "a1", "qwen-3.8-27b", 0.95, 1_000, 100);
-        let d = decide(&t, &Registry::example(), &[], &[a], &Policy::default());
+        let d = decide(
+            &t,
+            &Registry::example(),
+            &[],
+            &[a],
+            &Policy::default(),
+            None,
+            now(),
+        )
+        .unwrap();
         assert_eq!(d.schema_version, "tier-drop.routing_decision/3");
         let mut v = serde_json::to_value(&d).unwrap();
         assert_eq!(v["schema_version"], "tier-drop.routing_decision/3");
@@ -737,7 +866,10 @@ mod tests {
                 measured_t3,
             ],
             &Policy::default(),
-        );
+            None,
+            now(),
+        )
+        .unwrap();
         assert_eq!(order(&d), vec!["m-t3", "m-t4"]);
         let listed: Vec<(&str, Vec<&str>)> = d
             .unmeasured
@@ -784,7 +916,16 @@ mod tests {
             "qwen-3.8-27b",
             &[("quality", 1.0), ("accuracy", 1.0)],
         );
-        let d = decide(&t, &Registry::example(), &[], &[u], &Policy::default());
+        let d = decide(
+            &t,
+            &Registry::example(),
+            &[],
+            &[u],
+            &Policy::default(),
+            None,
+            now(),
+        )
+        .unwrap();
         assert!(d.winner.is_none());
         assert!(d.ranking.is_empty());
         assert_eq!(d.unmeasured.len(), 1);

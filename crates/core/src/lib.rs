@@ -30,6 +30,7 @@ pub mod decision_evidence;
 pub mod disqualification;
 pub mod eval;
 pub mod execution_tier;
+pub mod freshness;
 pub mod money;
 pub mod plan;
 pub mod policy;
@@ -39,6 +40,7 @@ pub mod rights;
 pub mod route;
 pub mod task;
 pub mod tier;
+pub mod utc;
 
 #[cfg(test)]
 mod testutil;
@@ -63,19 +65,24 @@ pub use decision::{
 pub use decision_evidence::{DECISION_EVIDENCE_SCHEMA_VERSION, DECISION_EVIDENCE_V1};
 pub use disqualification::DISQUALIFICATION_SCHEMA_VERSION;
 pub use disqualification::{
-    assess_disqualification, structural_disqualification, wilson_interval, Disqualification,
-    DisqualificationReason, HeldOutPassRate, JudgeKindTally, WilsonInterval,
+    assess_disqualification, misbound_disqualifications, structural_disqualification,
+    wilson_interval, Disqualification, DisqualificationReason, HeldOutPassRate, JudgeKindTally,
+    WilsonInterval,
 };
 pub use eval::{
     split_holdout, summarise_eval, EvalItem, EvalRun, EvalSplit, Oracle, Split, SplitItem,
 };
 pub use eval::{EVAL_RUN_SCHEMA_VERSION, EVAL_SPLIT_SCHEMA_VERSION};
 pub use execution_tier::{ExecutionTier, ModelKind};
+pub use freshness::{
+    QuarantineReason, QuarantinedRoute, RouteFact, RouteFacts, RouteFreshness, StaleRoute,
+    UnknownReason, UnknownRoute,
+};
 pub use money::micro_usd_from_usd;
 pub use plan::{ladder, plan_next, Plan, SkipReason, SkippedTier};
 pub use policy::{
-    CascadePolicy, Confidence, DisqualifyPolicy, HoldoutPolicy, PanelPolicy, Policy,
-    ThresholdBasis, ThresholdSource,
+    CascadePolicy, Confidence, DisqualifyPolicy, FreshnessPolicy, HoldoutPolicy, PanelPolicy,
+    Policy, ThresholdBasis, ThresholdSource,
 };
 pub use qos::{qos_gate, ExclusionReason, QosExclusion, QosGateResult};
 pub use registry::{
@@ -86,6 +93,7 @@ pub use rights::{dataset_filter, Purpose, Rights};
 pub use task::TASK_SCHEMA_VERSION;
 pub use task::{validate_task, Floor, QosRequirement, Review, Task, TaskShape};
 pub use tier::Tier;
+pub use utc::UtcInstant;
 
 /// JSON Schemas for every record type, keyed by the names the CLI `schemas` command accepts.
 pub fn schemas() -> BTreeMap<&'static str, schemars::Schema> {

@@ -75,7 +75,10 @@ fn decision(attempts: &[Attempt]) -> RoutingDecision {
         &[],
         attempts,
         &Policy::default(),
+        None,
+        now(),
     )
+    .unwrap()
 }
 
 fn json_of(d: &RoutingDecision) -> Value {
@@ -514,4 +517,8 @@ fn new_decisions_carry_the_third_version() {
     assert_eq!(v["winner"]["score"]["cost_micro_usd"], 3);
     let back: RoutingDecision = serde_json::from_value(v).unwrap();
     assert_eq!(back, d);
+}
+
+fn now() -> tier_drop_core::UtcInstant {
+    tier_drop_core::UtcInstant::parse("2026-12-16T12:00:00Z").expect("a fixed UTC instant")
 }

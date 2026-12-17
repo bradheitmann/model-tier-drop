@@ -143,3 +143,7 @@ pub fn split_for(family: &str, holdout: &[&str], train: &[&str]) -> crate::eval:
         record_sha256: String::new(),
     }
 }
+
+pub fn now() -> crate::utc::UtcInstant {
+    crate::utc::UtcInstant::parse("2026-12-16T12:00:00Z").expect("a fixed UTC instant")
+}

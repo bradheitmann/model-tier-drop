@@ -5,3 +5,4 @@
 //! pure mapping from a pinned model-atlas export to tier-drop's registry facts.
 
 pub mod atlas;
+pub mod canary;

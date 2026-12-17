@@ -10,7 +10,7 @@ use serde_json::{json, Map, Value};
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
     Attempt, Candidate, Disqualification, EvalItem, EvalSplit, Floor, ModelRef, Policy, Registry,
-    Task, Tier,
+    Task, Tier, UtcInstant,
 };
 
 use crate::assets;
@@ -379,7 +379,7 @@ struct SchemasArgs {
 }
 
 /// Run one tool. `args` is the `arguments` object of `tools/call` (`{}` when absent).
-pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
+pub fn call(name: &str, args: Value, now: UtcInstant) -> Result<Value, ToolError> {
     if !args.is_object() {
         return Err(ToolError::new(
             "invalid_arguments",
@@ -429,6 +429,7 @@ pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
                 &a.disqualifications,
                 &a.attempts,
                 &policy,
+                now,
             ))
         }
         "adjacent" => {
@@ -441,6 +442,7 @@ pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
                 &a.registry,
                 &a.disqualifications,
                 &policy,
+                now,
             ))
         }
         "check_floors" => {
@@ -473,13 +475,17 @@ pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
             let a: DecideArgs = parse(args)?;
             let policy = a.policy.unwrap_or_default();
             checked(&a.task, &a.registry, &policy)?;
-            to_value(&tier_drop_core::decide(
+            let decision = tier_drop_core::decide(
                 &a.task,
                 &a.registry,
                 &a.disqualifications,
                 &a.attempts,
                 &policy,
-            ))
+                None,
+                now,
+            )
+            .map_err(|issues| ToolError::new("refused", issue_strings(&issues).join("; ")))?;
+            to_value(&decision)
         }
         "split_holdout" => {
             let a: SplitArgs = parse(args)?;
@@ -528,6 +534,14 @@ pub fn call(name: &str, args: Value) -> Result<Value, ToolError> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    pub fn now() -> UtcInstant {
+        UtcInstant::parse("2026-12-16T12:00:00Z").expect("a fixed UTC instant")
+    }
+
+    fn call(name: &str, args: Value) -> Result<Value, ToolError> {
+        super::call(name, args, now())
+    }
 
     pub fn classify_task() -> Value {
         json!({

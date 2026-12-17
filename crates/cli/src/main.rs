@@ -16,18 +16,20 @@ use clap::{Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tier_drop_cli::atlas::{self, Export, EXPORT_SCHEMA};
+use tier_drop_cli::canary;
 use tier_drop_core::decision_evidence::DecisionEvidence;
 use tier_drop_core::route::{
-    emitted_json, route_with_decision_evidence, validate_route, Route, RouteInputs, RouteOutcome,
-    RouteRecord,
+    emitted_json, route_with_evidence, validate_route, Route, RouteEvidence, RouteInputs,
+    RouteOutcome, RouteRecord,
 };
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
     adjacent, all_schemas, assess_disqualification, check_floors, dataset_filter, decide,
-    plan_next, qos_gate, sha256_hex, split_holdout, validate_attempt, validate_registry,
-    validate_task, Attempt, Candidate, Disqualification, DisqualificationReason, EvalItem,
-    EvalSplit, Floor, Issue, ModelRef, Policy, Purpose, Registry, Task, Tier,
-    DISQUALIFICATION_SCHEMA_VERSION,
+    misbound_disqualifications, plan_next, qos_gate, sha256_hex, split_holdout, validate_attempt,
+    validate_registry, validate_task, Attempt, Candidate, Disqualification, DisqualificationReason,
+    EvalItem, EvalSplit, Floor, Issue, ModelRef, Policy, Purpose, Registry, RouteFacts, Task, Tier,
+    UtcInstant, DISQUALIFICATION_SCHEMA_VERSION,
 };
 
 use crate::ledger::{Kind, Ledger};
@@ -134,6 +136,8 @@ enum Command {
         ledger: Option<PathBuf>,
         #[arg(long)]
         policy: Option<PathBuf>,
+        #[arg(long, value_parser = parse_now)]
+        now: Option<UtcInstant>,
     },
     /// Print the lawful adjacent moves after a recommended candidate failed.
     Adjacent {
@@ -148,6 +152,8 @@ enum Command {
         ledger: Option<PathBuf>,
         #[arg(long)]
         policy: Option<PathBuf>,
+        #[arg(long, value_parser = parse_now)]
+        now: Option<UtcInstant>,
     },
     /// Print the QoS gate result for a task.
     Qos {
@@ -171,6 +177,12 @@ enum Command {
         ledger: PathBuf,
         #[arg(long)]
         policy: Option<PathBuf>,
+        #[arg(long, value_parser = parse_now)]
+        now: Option<UtcInstant>,
+        #[arg(long)]
+        atlas_export: Option<PathBuf>,
+        #[arg(long)]
+        canary_status: Option<PathBuf>,
     },
     /// Append an operator-authored disqualification.
     Disqualify {
@@ -220,6 +232,12 @@ enum Command {
         policy: Option<PathBuf>,
         #[arg(long)]
         decision_evidence: Option<PathBuf>,
+        #[arg(long, value_parser = parse_now)]
+        now: Option<UtcInstant>,
+        #[arg(long)]
+        atlas_export: Option<PathBuf>,
+        #[arg(long)]
+        canary_status: Option<PathBuf>,
     },
     /// Print JSON Schema for every record type, or for the one named.
     Schemas {
@@ -361,6 +379,10 @@ fn parse_timestamp(s: &str) -> Result<String, String> {
     }
 }
 
+fn parse_now(s: &str) -> Result<UtcInstant, String> {
+    UtcInstant::parse(s)
+}
+
 fn parse_schema_name(s: &str) -> Result<String, String> {
     let all = all_schemas();
     if all.contains_key(s) {
@@ -448,14 +470,116 @@ fn ensure_task(ledger: &Ledger, task: &Task) -> Result<(), CliError> {
     }
 }
 
-/// The ledger's disqualifications that have not expired by the CLI's clock.
-fn current_disqualifications(ledger: &Ledger) -> Result<Vec<Disqualification>, CliError> {
-    let now = clock::now_rfc3339();
-    Ok(ledger
-        .read::<Disqualification>(Kind::Disqualifications)?
-        .into_iter()
-        .filter(|d| d.expires_at.as_deref().is_none_or(|e| e >= now.as_str()))
-        .collect())
+fn now_or_clock(flag: Option<UtcInstant>) -> Result<UtcInstant, CliError> {
+    match flag {
+        Some(now) => Ok(now),
+        None => UtcInstant::from_unix_seconds(clock::now_seconds())
+            .map_err(|e| CliError::new("clock_unreadable", e)),
+    }
+}
+
+fn current_disqualifications(
+    ledger: &Ledger,
+    now: UtcInstant,
+) -> Result<Vec<Disqualification>, CliError> {
+    let mut current = Vec::new();
+    for d in
+        ledger.read_sealed::<Disqualification>(Kind::Disqualifications, "disqualification_id")?
+    {
+        let expired = match d.expires_at.as_deref() {
+            None => false,
+            Some(text) => {
+                UtcInstant::parse(text).map_err(|e| {
+                    CliError::new(
+                        "invalid_disqualification",
+                        format!(
+                            "disqualification {} has expires_at {e}",
+                            d.disqualification_id
+                        ),
+                    )
+                })? < now
+            }
+        };
+        if !expired {
+            current.push(d);
+        }
+    }
+    Ok(current)
+}
+
+fn refuse_misbound(
+    dqs: &[Disqualification],
+    task: &Task,
+    registry: &Registry,
+) -> Result<(), CliError> {
+    issues_or(misbound_disqualifications(dqs, task, registry), ())
+}
+
+fn read_file(path: &Path, what: &str) -> Result<String, CliError> {
+    std::fs::read_to_string(path)
+        .map_err(|e| CliError::new("file_unreadable", format!("{what} {}: {e}", path.display())))
+}
+
+fn route_facts_of(
+    registry: &Registry,
+    atlas_export: Option<&Path>,
+    canary_status: Option<&Path>,
+) -> Result<Option<RouteFacts>, CliError> {
+    let export = match atlas_export {
+        Some(path) => {
+            let export = Export::parse(&read_file(path, "atlas export")?).map_err(|e| {
+                CliError::new(
+                    "invalid_atlas_export",
+                    format!("atlas export {}: {e}", path.display()),
+                )
+            })?;
+            if export.schema != EXPORT_SCHEMA {
+                return Err(CliError::new(
+                    "invalid_atlas_export",
+                    format!(
+                        "atlas export {} has schema `{}`; this build reads {EXPORT_SCHEMA}",
+                        path.display(),
+                        export.schema
+                    ),
+                ));
+            }
+            Some(export)
+        }
+        None => None,
+    };
+    let quarantined = match canary_status {
+        Some(path) => canary::quarantined(&read_file(path, "canary status")?, export.as_ref())
+            .map_err(CliError::Issues)?,
+        None => Vec::new(),
+    };
+    let routes = match &export {
+        Some(export) => atlas::route_facts(export, registry).map_err(CliError::Issues)?,
+        None => {
+            let named: Vec<&str> = registry
+                .models
+                .iter()
+                .filter(|m| m.atlas_route.is_some())
+                .map(|m| m.id.as_str())
+                .collect();
+            if !named.is_empty() {
+                return Err(CliError::new(
+                    "atlas_export_required",
+                    format!(
+                        "models {} name an atlas_route; pass the pinned export with --atlas-export so their freshness is read",
+                        named.join(", ")
+                    ),
+                ));
+            }
+            Vec::new()
+        }
+    };
+    if export.is_none() && canary_status.is_none() {
+        return Ok(None);
+    }
+    Ok(Some(RouteFacts {
+        routes,
+        quarantined,
+    }))
 }
 
 fn cmd_plan(
@@ -463,7 +587,9 @@ fn cmd_plan(
     registry: &Path,
     ledger: Option<&Path>,
     policy: Option<&Path>,
+    now: Option<UtcInstant>,
 ) -> Result<Done, CliError> {
+    let now = now_or_clock(now)?;
     let policy = load_policy(policy)?;
     let registry = load_registry(registry)?;
     let task = load_task(task, &policy)?;
@@ -471,13 +597,14 @@ fn cmd_plan(
         Some(dir) => {
             let l = Ledger::new(dir);
             (
-                current_disqualifications(&l)?,
-                l.read::<Attempt>(Kind::Attempts)?,
+                current_disqualifications(&l, now)?,
+                l.read_sealed::<Attempt>(Kind::Attempts, "attempt_id")?,
             )
         }
         None => (Vec::new(), Vec::new()),
     };
-    let plan = plan_next(&task, &registry, &dqs, &attempts, &policy);
+    refuse_misbound(&dqs, &task, &registry)?;
+    let plan = plan_next(&task, &registry, &dqs, &attempts, &policy, now);
     Ok(Done::ok(to_value(&plan)?))
 }
 
@@ -487,17 +614,20 @@ fn cmd_adjacent(
     registry: &Path,
     ledger: Option<&Path>,
     policy: Option<&Path>,
+    now: Option<UtcInstant>,
 ) -> Result<Done, CliError> {
+    let now = now_or_clock(now)?;
     let policy = load_policy(policy)?;
     let registry = load_registry(registry)?;
     let task = load_task(task, &policy)?;
     let from: ModelRef = read_json(from, "from")?;
     // the ledger supplies in-force disqualifications, as for `plan`
     let dqs = match ledger {
-        Some(dir) => current_disqualifications(&Ledger::new(dir))?,
+        Some(dir) => current_disqualifications(&Ledger::new(dir), now)?,
         None => Vec::new(),
     };
-    let moves = adjacent(&from, &task, &registry, &dqs, &policy);
+    refuse_misbound(&dqs, &task, &registry)?;
+    let moves = adjacent(&from, &task, &registry, &dqs, &policy, now);
     // decision: `from_not_fitting` is a warning by contract, so it keeps exit 0; an unknown model
     // or level makes the question unanswerable and exits 1 like any other validation failure.
     let ok = moves.issues.iter().all(|i| i.code == "from_not_fitting");
@@ -574,7 +704,7 @@ fn cmd_attempt_record(
     let floor_result = check_floors(&task, &attempt, &policy);
 
     let tier_attempts: Vec<Attempt> = ledger
-        .read::<Attempt>(Kind::Attempts)?
+        .read_sealed::<Attempt>(Kind::Attempts, "attempt_id")?
         .into_iter()
         .filter(|a| a.family == attempt.family && a.tier == attempt.tier)
         .collect();
@@ -617,23 +747,41 @@ fn cmd_attempt_record(
     })
 }
 
+struct FreshnessFlags<'a> {
+    now: Option<UtcInstant>,
+    atlas_export: Option<&'a Path>,
+    canary_status: Option<&'a Path>,
+}
+
 fn cmd_decide(
     task: &Path,
     registry: &Path,
     ledger: &Path,
     policy: Option<&Path>,
+    flags: FreshnessFlags<'_>,
 ) -> Result<Done, CliError> {
+    let now = now_or_clock(flags.now)?;
     let policy = load_policy(policy)?;
     let registry = load_registry(registry)?;
     let task = load_task(task, &policy)?;
+    let routes = route_facts_of(&registry, flags.atlas_export, flags.canary_status)?;
     let ledger = Ledger::new(ledger);
-    let dqs = current_disqualifications(&ledger)?;
+    let dqs = current_disqualifications(&ledger, now)?;
     let attempts: Vec<Attempt> = ledger
-        .read::<Attempt>(Kind::Attempts)?
+        .read_sealed::<Attempt>(Kind::Attempts, "attempt_id")?
         .into_iter()
         .filter(|a| a.task_id == task.task_id)
         .collect();
-    let decision = decide(&task, &registry, &dqs, &attempts, &policy);
+    let decision = decide(
+        &task,
+        &registry,
+        &dqs,
+        &attempts,
+        &policy,
+        routes.as_ref(),
+        now,
+    )
+    .map_err(CliError::Issues)?;
     ensure_task(&ledger, &task)?;
     // decision: `winner: null` is a valid routing record, not a validation failure, so decide
     // exits 0 either way; the JSON says which.
@@ -729,7 +877,7 @@ fn cmd_summarise(input: SummariseInput<'_>) -> Result<Done, CliError> {
             .collect(),
     };
     let ledger = Ledger::new(input.ledger);
-    let attempts = ledger.read::<Attempt>(Kind::Attempts)?;
+    let attempts = ledger.read_sealed::<Attempt>(Kind::Attempts, "attempt_id")?;
     let run = summarise_run(input.family, input.tier, &candidate, &attempts, &floors);
     Ok(Done::ok(ledger.append(Kind::EvalRuns, &run)?))
 }
@@ -760,7 +908,9 @@ fn cmd_route(
     ledger: Option<&Path>,
     policy: Option<&Path>,
     decision_evidence: Option<&Path>,
+    flags: FreshnessFlags<'_>,
 ) -> Result<Done, CliError> {
+    let now = now_or_clock(flags.now)?;
     let policy = load_policy(policy)?;
     let registry = load_registry(registry)?;
     let task = load_task(task, &policy)?;
@@ -776,31 +926,37 @@ fn cmd_route(
         }
         None => None,
     };
+    let routes = route_facts_of(&registry, flags.atlas_export, flags.canary_status)?;
     let ledger = ledger.map(Ledger::new);
     let (dqs, attempts) = match &ledger {
         Some(l) => (
-            current_disqualifications(l)?,
-            l.read::<Attempt>(Kind::Attempts)?
+            current_disqualifications(l, now)?,
+            l.read_sealed::<Attempt>(Kind::Attempts, "attempt_id")?
                 .into_iter()
                 .filter(|a| a.task_id == task.task_id)
                 .collect::<Vec<_>>(),
         ),
         None => (Vec::new(), Vec::new()),
     };
-    let decision = match route_with_decision_evidence(
+    let decision = match route_with_evidence(
         &task,
         &registry,
         &dqs,
         &attempts,
         &policy,
-        evidence.as_ref(),
+        RouteEvidence {
+            decision_evidence: evidence.as_ref(),
+            routes: routes.as_ref(),
+        },
+        now,
     ) {
         RouteOutcome::Routed(decision) => decision,
         RouteOutcome::Refused { issues, .. } => return Err(CliError::Issues(issues)),
     };
     if let Some(l) = &ledger {
         let inputs = RouteInputs::of(&task, &registry, &policy, &dqs, &attempts);
-        let record = RouteRecord::new(&task, &decision, inputs, &clock::now_rfc3339());
+        let record = RouteRecord::new(&task, &decision, inputs, &now.to_string());
+        l.read_sealed::<RouteRecord>(Kind::Routes, "route_id")?;
         if let Some(line) = l.line_of(Kind::Routes, "route_id", &record.route_id)? {
             return Err(CliError::Issues(vec![Issue {
                 code: "duplicate_route_id".to_string(),
@@ -882,19 +1038,22 @@ fn run(cli: Cli) -> Result<Done, CliError> {
             registry,
             ledger,
             policy,
-        } => cmd_plan(&task, &registry, ledger.as_deref(), policy.as_deref()),
+            now,
+        } => cmd_plan(&task, &registry, ledger.as_deref(), policy.as_deref(), now),
         Command::Adjacent {
             from,
             task,
             registry,
             ledger,
             policy,
+            now,
         } => cmd_adjacent(
             &from,
             &task,
             &registry,
             ledger.as_deref(),
             policy.as_deref(),
+            now,
         ),
         Command::Qos {
             task,
@@ -912,7 +1071,20 @@ fn run(cli: Cli) -> Result<Done, CliError> {
             registry,
             ledger,
             policy,
-        } => cmd_decide(&task, &registry, &ledger, policy.as_deref()),
+            now,
+            atlas_export,
+            canary_status,
+        } => cmd_decide(
+            &task,
+            &registry,
+            &ledger,
+            policy.as_deref(),
+            FreshnessFlags {
+                now,
+                atlas_export: atlas_export.as_deref(),
+                canary_status: canary_status.as_deref(),
+            },
+        ),
         Command::Disqualify {
             ledger,
             registry,
@@ -978,12 +1150,20 @@ fn run(cli: Cli) -> Result<Done, CliError> {
             ledger,
             policy,
             decision_evidence,
+            now,
+            atlas_export,
+            canary_status,
         } => cmd_route(
             &task,
             &registry,
             ledger.as_deref(),
             policy.as_deref(),
             decision_evidence.as_deref(),
+            FreshnessFlags {
+                now,
+                atlas_export: atlas_export.as_deref(),
+                canary_status: canary_status.as_deref(),
+            },
         ),
         Command::Route { validate: None, .. } => Err(CliError::new(
             "usage",

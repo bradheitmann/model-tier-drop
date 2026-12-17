@@ -41,6 +41,10 @@ pub fn rfc3339_from_secs(secs: u64) -> String {
     )
 }
 
+pub fn now_seconds() -> u64 {
+    since_epoch().as_secs()
+}
+
 /// The current time as `YYYY-MM-DDTHH:MM:SSZ`.
 // decision: whole seconds only, with a `Z` suffix, because the engine and the CLI compare
 // timestamps as strings; mixing `…:00Z` and `…:00.5Z` would sort `.` before `Z` and break order.

@@ -2,7 +2,9 @@ use serde_json::{json, Value};
 use tier_drop_core::decision_evidence::{
     DecisionEvidence, DecisionEvidencePolicy, Fraction, NotQualified, Scoring, Split,
 };
-use tier_drop_core::policy::{POLICY_V3, S1_MIN_ACCURACY_LOWER_GUESS, S1_MIN_COVERAGE_GUESS};
+use tier_drop_core::policy::{
+    POLICY_V3, POLICY_V4, S1_MIN_ACCURACY_LOWER_GUESS, S1_MIN_COVERAGE_GUESS,
+};
 use tier_drop_core::route::{
     route, route_with_decision_evidence, validate_route_record, AssignedTier,
     DecisionEvidenceExclusion, ExclusionCause, RouteDecision, RouteInputs, RouteOutcome,
@@ -147,6 +149,7 @@ fn route_classify(
         &[],
         policy,
         e,
+        now(),
     ))
 }
 
@@ -363,14 +366,15 @@ fn evidence_absent_and_not_required_changes_nothing() {
         let mut v = serde_json::to_value(Policy::default()).unwrap();
         v["schema_version"] = json!("tier-drop.policy/2");
         v.as_object_mut().unwrap().remove("decision_evidence");
+        v.as_object_mut().unwrap().remove("freshness");
         v
     })
     .unwrap();
     for policy in [Policy::default(), guessed_policy(), v2] {
         assert!(!policy.decision_evidence().required);
         for t in [task_classify(), task_generate(), task_invoice()] {
-            let with = route_with_decision_evidence(&t, &registry, &[], &[], &policy, None);
-            assert_eq!(with, route(&t, &registry, &[], &[], &policy));
+            let with = route_with_decision_evidence(&t, &registry, &[], &[], &policy, None, now());
+            assert_eq!(with, route(&t, &registry, &[], &[], &policy, now()));
             let d = routed(with);
             assert_eq!(d.decision_evidence, None);
             let rec = RouteRecord::new(
@@ -391,6 +395,7 @@ fn evidence_absent_and_not_required_changes_nothing() {
         &[],
         &[],
         &Policy::default(),
+        now(),
     ));
     assert_eq!(d.route.assigned_tier, AssignedTier::System1);
     assert_eq!(
@@ -475,6 +480,7 @@ fn evidence_required_and_absent_excludes_system_one() {
         &[],
         &policy,
         None,
+        now(),
     ));
     assert_eq!(
         generate.stage0[0].reason,
@@ -505,6 +511,7 @@ fn aggregate_with_null_model_speaks_for_no_model() {
 fn policy_v2_reads_with_an_empty_question_map() {
     let mut v = serde_json::to_value(Policy::default()).unwrap();
     v["schema_version"] = json!("tier-drop.policy/2");
+    v.as_object_mut().unwrap().remove("freshness");
     let carried = serde_json::from_value::<Policy>(v.clone())
         .unwrap_err()
         .to_string();
@@ -528,7 +535,9 @@ fn policy_v2_reads_with_an_empty_question_map() {
     assert!(system_one_detail(&d)
         .contains("question_for_family has no entry for family `ticket.priority`"));
     let mut v3 = serde_json::to_value(Policy::default()).unwrap();
-    assert_eq!(v3["schema_version"], POLICY_V3);
+    assert_eq!(v3["schema_version"], POLICY_V4);
+    v3["schema_version"] = json!(POLICY_V3);
+    v3.as_object_mut().unwrap().remove("freshness");
     v3.as_object_mut().unwrap().remove("decision_evidence");
     let missing = serde_json::from_value::<Policy>(v3)
         .unwrap_err()
@@ -550,7 +559,7 @@ fn route_record_v1_still_reads() {
     let registry = Registry::example();
     let policy = Policy::default();
     let t = task_classify();
-    let d = routed(route(&t, &registry, &[], &[], &policy));
+    let d = routed(route(&t, &registry, &[], &[], &policy, now()));
     let rec = RouteRecord::new(
         &t,
         &d,
@@ -625,7 +634,7 @@ fn route_record_tailored_after_system_1_still_needs_its_exclusion() {
         record_sha256: String::new(),
     };
     let dqs = [dq];
-    let d = routed(route(&t, &registry, &dqs, &[], &policy));
+    let d = routed(route(&t, &registry, &dqs, &[], &policy, now()));
     let tiers: Vec<(Tier, Stage0Status)> = d.stage0.iter().map(|e| (e.tier, e.status)).collect();
     assert_eq!(
         tiers,
@@ -651,4 +660,72 @@ fn route_record_tailored_after_system_1_still_needs_its_exclusion() {
             .collect::<Vec<_>>(),
         vec!["system_1_exclusion_missing"]
     );
+}
+
+fn now() -> tier_drop_core::UtcInstant {
+    tier_drop_core::UtcInstant::parse("2026-12-16T12:00:00Z").expect("a fixed UTC instant")
+}
+
+fn operator_dq(family: &str, tier: Tier) -> Disqualification {
+    Disqualification {
+        schema_version: DISQUALIFICATION_SCHEMA_VERSION.to_string(),
+        disqualification_id: format!("dq-{}", tier.as_str()),
+        family: family.to_string(),
+        tier,
+        reason: DisqualificationReason::Operator,
+        evidence: vec!["a-evidence".into()],
+        detail: "test".into(),
+        registry_as_of: "2026-10-19".into(),
+        decided_at: "2026-10-19T09:00:00Z".into(),
+        expires_at: None,
+        held_out: None,
+        record_sha256: String::new(),
+    }
+}
+
+#[test]
+fn evidence_excluded_system_one_with_every_later_tier_disqualified_gives_no_route() {
+    let t = task_classify();
+    let registry = registry_with_jev_card();
+    let policy = guessed_policy();
+    let later = [
+        Tier::Specialised,
+        Tier::CheapGeneralist,
+        Tier::Frontier,
+        Tier::Tailored,
+    ];
+    let dqs: Vec<Disqualification> = later
+        .iter()
+        .map(|tier| operator_dq(FAMILY, *tier))
+        .collect();
+    let e = evidence(&[aggregate(|v| v["coverage"] = json!("0.5"))]);
+    let refusal = |outcome: RouteOutcome| match outcome {
+        RouteOutcome::Refused { issues, .. } => issues,
+        RouteOutcome::Routed(d) => panic!("expected ladder_exhausted, got {:?}", d.route),
+    };
+    let with_evidence = refusal(route_with_decision_evidence(
+        &t,
+        &registry,
+        &dqs,
+        &[],
+        &policy,
+        Some(&e),
+        now(),
+    ));
+    assert_eq!(with_evidence.len(), 1, "{with_evidence:?}");
+    assert_eq!(with_evidence[0].code, "ladder_exhausted");
+    assert!(
+        with_evidence[0]
+            .message
+            .contains("system_one: decision_evidence_not_qualified: "),
+        "{}",
+        with_evidence[0].message
+    );
+    let mut every = dqs.clone();
+    every.push(operator_dq(FAMILY, Tier::SystemOne));
+    let disqualified = refusal(route(&t, &registry, &every, &[], &policy, now()));
+    assert_eq!(disqualified[0].code, "ladder_exhausted");
+    let without = routed(route(&t, &registry, &dqs, &[], &policy, now()));
+    assert_eq!(without.route.assigned_tier, AssignedTier::System1);
+    assert_eq!(without.engine_tier, Some(Tier::SystemOne));
 }

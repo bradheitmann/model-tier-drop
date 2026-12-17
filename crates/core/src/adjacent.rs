@@ -29,6 +29,7 @@ use crate::qos::qos_gate;
 use crate::registry::{Issue, Model, Registry};
 use crate::task::Task;
 use crate::tier::Tier;
+use crate::utc::UtcInstant;
 
 /// Schema version written on every `AdjacentMoves` value.
 pub const ADJACENT_MOVES_SCHEMA_VERSION: &str = "tier-drop.adjacent_moves/1";
@@ -228,6 +229,7 @@ pub fn adjacent(
     registry: &Registry,
     disqualifications: &[Disqualification],
     policy: &Policy,
+    _now: UtcInstant,
 ) -> AdjacentMoves {
     let gate = qos_gate(registry, task, policy);
     let model = registry.model(&from.model_id);
@@ -418,7 +420,7 @@ mod tests {
     use crate::candidate::ModelRef;
     use crate::disqualification::{DisqualificationReason, DISQUALIFICATION_SCHEMA_VERSION};
     use crate::registry::Locality;
-    use crate::testutil::{task_classify, task_generate, task_invoice};
+    use crate::testutil::{now, task_classify, task_generate, task_invoice};
 
     fn refs_of(moves: &[Move], kind: MoveKind) -> Vec<String> {
         moves
@@ -458,7 +460,14 @@ mod tests {
         registry: &Registry,
         disqualifications: &[Disqualification],
     ) -> AdjacentMoves {
-        adjacent(from, task, registry, disqualifications, &Policy::default())
+        adjacent(
+            from,
+            task,
+            registry,
+            disqualifications,
+            &Policy::default(),
+            now(),
+        )
     }
 
     fn example_ask(from: &ModelRef, task: &Task) -> AdjacentMoves {
