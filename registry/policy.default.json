@@ -1,5 +1,5 @@
 {
-  "schema_version": "tier-drop.policy/2",
+  "schema_version": "tier-drop.policy/3",
   "tailored_first": true,
   "required_floors": ["quality", "accuracy", "completeness"],
   "quality_band": 0.02,
@@ -19,5 +19,11 @@
   "allow_unmeasured_qos": false,
   "prefer_open_weight": true,
   "prefer_local": true,
-  "holdout": { "fraction": 0.2, "seed": 20261019 }
+  "holdout": { "fraction": 0.2, "seed": 20261019 },
+  "decision_evidence": {
+    "required": false,
+    "min_accuracy_lower": "0.8",
+    "min_coverage": "0.9",
+    "question_for_family": {}
+  }
 }

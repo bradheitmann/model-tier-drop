@@ -4,20 +4,23 @@ use serde::{Deserialize, Serialize};
 use crate::attempt::Attempt;
 use crate::candidate::Candidate;
 use crate::canonical::{accepted_schema_version, seal};
+use crate::decision_evidence::{assess, ConsideredAggregate, DecisionEvidence, Unqualified};
 use crate::disqualification::Disqualification;
 use crate::execution_tier::ExecutionTier;
+use crate::money::declared;
 use crate::plan::{
     ladder, plan_next, tier_status, tiers_considered, Plan, SkipReason, SkippedTier,
 };
 use crate::policy::Policy;
 use crate::qos::qos_gate;
-use crate::registry::{Issue, Registry};
+use crate::registry::{Issue, Model, Registry};
 use crate::task::Task;
 use crate::tier::Tier;
 
 pub const ROUTE_V1: &str = "tier-drop.route/1";
 pub const ROUTE_SCHEMA_VERSION: &str = ROUTE_V1;
 pub const ROUTE_RECORD_V1: &str = "tier-drop.route_record/1";
+pub const ROUTE_RECORD_V2: &str = "tier-drop.route_record/2";
 pub const ROUTE_RECORD_SCHEMA_VERSION: &str = ROUTE_RECORD_V1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -200,12 +203,72 @@ pub enum Stage0Status {
     Excluded,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum DecisionEvidenceExclusion {
+    DecisionEvidenceNotQualified,
+    DecisionEvidenceMissing,
+}
+
+impl DecisionEvidenceExclusion {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DecisionEvidenceExclusion::DecisionEvidenceNotQualified => {
+                "decision_evidence_not_qualified"
+            }
+            DecisionEvidenceExclusion::DecisionEvidenceMissing => "decision_evidence_missing",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ExclusionCause {
+    Skip(SkipReason),
+    DecisionEvidence(DecisionEvidenceExclusion),
+}
+
+impl ExclusionCause {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ExclusionCause::Skip(reason) => reason.as_str(),
+            ExclusionCause::DecisionEvidence(exclusion) => exclusion.as_str(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(transparent)]
+pub struct Stage0Reason(pub Option<ExclusionCause>);
+
+impl Stage0Reason {
+    pub fn is_some(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub fn cause(&self) -> Option<ExclusionCause> {
+        self.0
+    }
+}
+
+impl PartialEq<Option<SkipReason>> for Stage0Reason {
+    fn eq(&self, other: &Option<SkipReason>) -> bool {
+        self.0 == other.map(ExclusionCause::Skip)
+    }
+}
+
+impl PartialEq<Option<ExclusionCause>> for Stage0Reason {
+    fn eq(&self, other: &Option<ExclusionCause>) -> bool {
+        self.0 == *other
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Stage0Entry {
     pub tier: Tier,
     pub status: Stage0Status,
-    pub reason: Option<SkipReason>,
+    pub reason: Stage0Reason,
     pub detail: String,
 }
 
@@ -215,13 +278,13 @@ impl Stage0Entry {
             TierStatus::Open { .. } => Stage0Entry {
                 tier,
                 status: Stage0Status::Open,
-                reason: None,
+                reason: Stage0Reason(None),
                 detail: String::new(),
             },
             TierStatus::AwaitingDisqualification => Stage0Entry {
                 tier,
                 status: Stage0Status::AwaitingDisqualification,
-                reason: None,
+                reason: Stage0Reason(None),
                 detail: format!(
                     "every single and composition of tier {} has an attempt and no disqualification is in force",
                     tier.as_str()
@@ -230,24 +293,152 @@ impl Stage0Entry {
             TierStatus::Excluded { reason, detail } => Stage0Entry {
                 tier,
                 status: Stage0Status::Excluded,
-                reason: Some(*reason),
+                reason: Stage0Reason(Some(ExclusionCause::Skip(*reason))),
                 detail: detail.clone(),
             },
         }
     }
 
     fn proof(&self) -> Option<String> {
-        match (self.status, self.reason) {
-            (Stage0Status::Excluded, Some(reason)) => Some(format!(
+        match (self.status, self.reason.cause()) {
+            (Stage0Status::Excluded, Some(cause)) => Some(format!(
                 "{}: {}: {}",
                 self.tier.as_str(),
-                reason.as_str(),
+                cause.as_str(),
                 self.detail
             )),
             (Stage0Status::Excluded, None)
             | (Stage0Status::Open, _)
             | (Stage0Status::AwaitingDisqualification, _) => None,
         }
+    }
+}
+
+enum Stage0Outcome {
+    Tier(TierStatus),
+    EvidenceExcluded {
+        cause: DecisionEvidenceExclusion,
+        detail: String,
+    },
+}
+
+impl Stage0Outcome {
+    fn entry(&self, tier: Tier) -> Stage0Entry {
+        match self {
+            Stage0Outcome::Tier(status) => Stage0Entry::of(tier, status),
+            Stage0Outcome::EvidenceExcluded { cause, detail } => Stage0Entry {
+                tier,
+                status: Stage0Status::Excluded,
+                reason: Stage0Reason(Some(ExclusionCause::DecisionEvidence(*cause))),
+                detail: detail.clone(),
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DecisionEvidenceReport {
+    pub sha256: Option<String>,
+    pub considered: Vec<ConsideredAggregate>,
+}
+
+struct EvidenceGate {
+    report: DecisionEvidenceReport,
+    cause: DecisionEvidenceExclusion,
+    unqualified: Vec<Unqualified>,
+}
+
+fn decision_models<'r>(task: &Task, registry: &'r Registry) -> Vec<&'r Model> {
+    registry
+        .models
+        .iter()
+        .filter(|m| {
+            m.tier == Tier::SystemOne
+                && task.shape.is_decision()
+                && m.fits(task)
+                && !m.is_deterministic_tool()
+        })
+        .collect()
+}
+
+fn evidence_gate(
+    task: &Task,
+    registry: &Registry,
+    policy: &Policy,
+    evidence: Option<&DecisionEvidence>,
+) -> Option<EvidenceGate> {
+    let de_policy = policy.decision_evidence();
+    let models = decision_models(task, registry);
+    match evidence {
+        Some(evidence) => {
+            let assessment = assess(&models, &task.family, evidence, &de_policy);
+            Some(EvidenceGate {
+                report: DecisionEvidenceReport {
+                    sha256: Some(evidence.sha256.clone()),
+                    considered: assessment.considered,
+                },
+                cause: DecisionEvidenceExclusion::DecisionEvidenceNotQualified,
+                unqualified: assessment.unqualified,
+            })
+        }
+        None if de_policy.required => Some(EvidenceGate {
+            report: DecisionEvidenceReport {
+                sha256: None,
+                considered: Vec::new(),
+            },
+            cause: DecisionEvidenceExclusion::DecisionEvidenceMissing,
+            unqualified: models
+                .iter()
+                .map(|m| Unqualified {
+                    model_id: m.id.clone(),
+                    detail: format!(
+                        "{}: decision_evidence.required is true and no decision evidence was supplied",
+                        m.id
+                    ),
+                })
+                .collect(),
+        }),
+        None => None,
+    }
+}
+
+fn system_one_outcome(
+    registry: &Registry,
+    evidence: Option<&EvidenceGate>,
+    status: TierStatus,
+    status_on: impl Fn(&Registry) -> TierStatus,
+) -> Stage0Outcome {
+    let Some(evidence) = evidence else {
+        return Stage0Outcome::Tier(status);
+    };
+    if evidence.unqualified.is_empty() || matches!(status, TierStatus::Excluded { .. }) {
+        return Stage0Outcome::Tier(status);
+    }
+    let mut kept = registry.clone();
+    kept.models
+        .retain(|m| !evidence.unqualified.iter().any(|u| u.model_id == m.id));
+    let detail = evidence
+        .unqualified
+        .iter()
+        .map(|u| u.detail.as_str())
+        .collect::<Vec<_>>()
+        .join("; ");
+    match status_on(&kept) {
+        TierStatus::Excluded {
+            reason: SkipReason::NoProvisionedCandidates,
+            ..
+        } => Stage0Outcome::EvidenceExcluded {
+            cause: evidence.cause,
+            detail,
+        },
+        TierStatus::Excluded {
+            reason,
+            detail: rest,
+        } => Stage0Outcome::EvidenceExcluded {
+            cause: evidence.cause,
+            detail: format!("{detail}; the models left: {}: {rest}", reason.as_str()),
+        },
+        kept_status => Stage0Outcome::Tier(kept_status),
     }
 }
 
@@ -258,6 +449,7 @@ pub struct RouteDecision {
     pub candidates: Vec<Candidate>,
     pub stage0: Vec<Stage0Entry>,
     pub triggers: Vec<Trigger>,
+    pub decision_evidence: Option<DecisionEvidenceReport>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -277,6 +469,12 @@ pub struct RouteInputs {
     pub policy_sha256: String,
     pub disqualification_ids: Vec<String>,
     pub attempt_ids: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "declared",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub decision_evidence_sha256: Option<Option<String>>,
 }
 
 fn sorted_unique(ids: impl Iterator<Item = String>) -> Vec<String> {
@@ -309,6 +507,7 @@ impl RouteInputs {
                     .filter(|a| a.task_id == task.task_id)
                     .map(|a| a.attempt_id.clone()),
             ),
+            decision_evidence_sha256: None,
         }
     }
 
@@ -320,13 +519,12 @@ impl RouteInputs {
 fn accepted_route_record_version<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
-    accepted_schema_version(deserializer, &[ROUTE_RECORD_V1])
+    accepted_schema_version(deserializer, &[ROUTE_RECORD_V1, ROUTE_RECORD_V2])
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RouteRecord {
-    #[serde(deserialize_with = "accepted_route_record_version")]
     pub schema_version: String,
     pub route_id: String,
     pub task_id: String,
@@ -336,6 +534,8 @@ pub struct RouteRecord {
     pub candidates: Vec<Candidate>,
     pub stage0: Vec<Stage0Entry>,
     pub triggers: Vec<Trigger>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_evidence: Option<Vec<ConsideredAggregate>>,
     pub inputs: RouteInputs,
     pub inputs_sha256: String,
     pub decided_at: String,
@@ -343,16 +543,96 @@ pub struct RouteRecord {
     pub record_sha256: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RouteRecordFile {
+    #[serde(deserialize_with = "accepted_route_record_version")]
+    schema_version: String,
+    route_id: String,
+    task_id: String,
+    family: String,
+    route: Route,
+    engine_tier: Option<Tier>,
+    candidates: Vec<Candidate>,
+    stage0: Vec<Stage0Entry>,
+    triggers: Vec<Trigger>,
+    #[serde(default)]
+    decision_evidence: Option<Vec<ConsideredAggregate>>,
+    inputs: RouteInputs,
+    inputs_sha256: String,
+    decided_at: String,
+    #[serde(default)]
+    record_sha256: String,
+}
+
+impl TryFrom<RouteRecordFile> for RouteRecord {
+    type Error = String;
+
+    fn try_from(f: RouteRecordFile) -> Result<RouteRecord, String> {
+        let carried = [
+            f.decision_evidence.is_some().then_some("decision_evidence"),
+            f.inputs
+                .decision_evidence_sha256
+                .is_some()
+                .then_some("inputs.decision_evidence_sha256"),
+        ];
+        let carried: Vec<&str> = carried.into_iter().flatten().collect();
+        let version = f.schema_version.as_str();
+        if version == ROUTE_RECORD_V1 && !carried.is_empty() {
+            return Err(format!(
+                "a {ROUTE_RECORD_V1} record cannot carry {}; those fields belong to {ROUTE_RECORD_V2}",
+                carried.join(" or ")
+            ));
+        }
+        if version == ROUTE_RECORD_V2 && carried.len() != 2 {
+            return Err(format!(
+                "a {ROUTE_RECORD_V2} record requires decision_evidence and inputs.decision_evidence_sha256 (a sha256 or null); a {ROUTE_RECORD_V1} record carries neither"
+            ));
+        }
+        Ok(RouteRecord {
+            schema_version: f.schema_version,
+            route_id: f.route_id,
+            task_id: f.task_id,
+            family: f.family,
+            route: f.route,
+            engine_tier: f.engine_tier,
+            candidates: f.candidates,
+            stage0: f.stage0,
+            triggers: f.triggers,
+            decision_evidence: f.decision_evidence,
+            inputs: f.inputs,
+            inputs_sha256: f.inputs_sha256,
+            decided_at: f.decided_at,
+            record_sha256: f.record_sha256,
+        })
+    }
+}
+
+impl<'de> Deserialize<'de> for RouteRecord {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let file = RouteRecordFile::deserialize(deserializer)?;
+        RouteRecord::try_from(file).map_err(serde::de::Error::custom)
+    }
+}
+
 impl RouteRecord {
     pub fn new(
         task: &Task,
         decision: &RouteDecision,
-        inputs: RouteInputs,
+        mut inputs: RouteInputs,
         decided_at: &str,
     ) -> RouteRecord {
+        inputs.decision_evidence_sha256 = decision
+            .decision_evidence
+            .as_ref()
+            .map(|report| report.sha256.clone());
+        let schema_version = match decision.decision_evidence {
+            Some(_) => ROUTE_RECORD_V2,
+            None => ROUTE_RECORD_V1,
+        };
         let inputs_sha256 = inputs.sha256();
         let mut record = RouteRecord {
-            schema_version: ROUTE_RECORD_SCHEMA_VERSION.to_string(),
+            schema_version: schema_version.to_string(),
             route_id: format!("rt-{}", &inputs_sha256[..16]),
             task_id: task.task_id.clone(),
             family: task.family.clone(),
@@ -361,6 +641,10 @@ impl RouteRecord {
             candidates: decision.candidates.clone(),
             stage0: decision.stage0.clone(),
             triggers: decision.triggers.clone(),
+            decision_evidence: decision
+                .decision_evidence
+                .as_ref()
+                .map(|report| report.considered.clone()),
             inputs,
             inputs_sha256,
             decided_at: decided_at.to_string(),
@@ -499,6 +783,23 @@ fn system_1_exclusion_issues(route: &Route, stage0: &[Stage0Entry]) -> Vec<Issue
 pub fn validate_route_record(record: &RouteRecord) -> Vec<Issue> {
     let mut issues = validate_route(&record.route);
     issues.extend(system_1_exclusion_issues(&record.route, &record.stage0));
+    for (index, entry) in record.decision_evidence.iter().flatten().enumerate() {
+        if entry.qualified != entry.why_not.is_empty() {
+            issues.push(issue(
+                "decision_evidence_entry_inconsistent",
+                format!(
+                    "decision_evidence[{index}] has qualified {} with why_not [{}]; qualified is true exactly when why_not is empty",
+                    entry.qualified,
+                    entry
+                        .why_not
+                        .iter()
+                        .map(|w| w.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            ));
+        }
+    }
     issues
 }
 
@@ -581,7 +882,20 @@ fn finish(
         candidates,
         stage0,
         triggers,
+        decision_evidence: None,
     }))
+}
+
+impl RouteOutcome {
+    fn with_decision_evidence(self, report: Option<DecisionEvidenceReport>) -> RouteOutcome {
+        match self {
+            RouteOutcome::Routed(mut decision) => {
+                decision.decision_evidence = report;
+                RouteOutcome::Routed(decision)
+            }
+            refused @ RouteOutcome::Refused { .. } => refused,
+        }
+    }
 }
 
 pub fn route(
@@ -591,12 +905,25 @@ pub fn route(
     attempts: &[Attempt],
     policy: &Policy,
 ) -> RouteOutcome {
+    route_with_decision_evidence(task, registry, disqualifications, attempts, policy, None)
+}
+
+pub fn route_with_decision_evidence(
+    task: &Task,
+    registry: &Registry,
+    disqualifications: &[Disqualification],
+    attempts: &[Attempt],
+    policy: &Policy,
+    decision_evidence: Option<&DecisionEvidence>,
+) -> RouteOutcome {
     let gate = qos_gate(registry, task, policy);
     let tried: Vec<&Candidate> = attempts
         .iter()
         .filter(|a| a.task_id == task.task_id)
         .map(|a| &a.candidate)
         .collect();
+    let evidence = evidence_gate(task, registry, policy, decision_evidence);
+    let report = evidence.as_ref().map(|e| e.report.clone());
     let considered = tiers_considered(&ladder(task, registry, policy));
     let pre_llm: Vec<(Tier, AssignedTier, Trigger, Trigger)> = considered
         .into_iter()
@@ -615,11 +942,28 @@ pub fn route(
             policy,
             tier,
         );
-        stage0.push(Stage0Entry::of(tier, &status));
-        let (candidates, trigger) = match status {
-            TierStatus::Excluded { .. } => continue,
-            TierStatus::Open { candidates } => (candidates, open),
-            TierStatus::AwaitingDisqualification => (Vec::new(), awaits),
+        let outcome = match tier {
+            Tier::SystemOne => system_one_outcome(registry, evidence.as_ref(), status, |kept| {
+                tier_status(
+                    task,
+                    kept,
+                    &gate,
+                    disqualifications,
+                    &tried,
+                    policy,
+                    Tier::SystemOne,
+                )
+            }),
+            Tier::Specialised | Tier::CheapGeneralist | Tier::Frontier | Tier::Tailored => {
+                Stage0Outcome::Tier(status)
+            }
+        };
+        stage0.push(outcome.entry(tier));
+        let (candidates, trigger) = match outcome {
+            Stage0Outcome::Tier(TierStatus::Excluded { .. })
+            | Stage0Outcome::EvidenceExcluded { .. } => continue,
+            Stage0Outcome::Tier(TierStatus::Open { candidates }) => (candidates, open),
+            Stage0Outcome::Tier(TierStatus::AwaitingDisqualification) => (Vec::new(), awaits),
         };
         let proof = proofs(&stage0, &pre_llm_tiers);
         return finish(
@@ -630,7 +974,8 @@ pub fn route(
             stage0,
             vec![trigger],
             proof,
-        );
+        )
+        .with_decision_evidence(report);
     }
     if let Plan::Exhausted { skipped } =
         plan_next(task, registry, disqualifications, attempts, policy)
@@ -661,6 +1006,7 @@ pub fn route(
         vec![Trigger::PreLlmTiersExcluded, Trigger::NoStage1Inputs],
         proof,
     )
+    .with_decision_evidence(report)
 }
 
 fn ascii_escaped(text: &str) -> String {
