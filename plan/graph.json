@@ -501,7 +501,7 @@
     {
       "id": "SRC-plan-amend-routing-approved",
       "uri": "repo:plan/amendments/2026-12-16-routing-approved-build-2.md",
-      "content_sha256": "e26856208a64c87b18353864603fdd0f65621825c42b2dc8945c9751d3e3efd9",
+      "content_sha256": "91e83f8bbfdc8c0d6b1b81411c34408f50c26c61f4ac3cde61f6db592ad07830",
       "kind": "generated",
       "published_date": "2026-12-16",
       "accessed_date": "2026-12-16",

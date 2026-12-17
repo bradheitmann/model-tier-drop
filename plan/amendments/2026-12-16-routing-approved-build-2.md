@@ -83,6 +83,10 @@ Depends on: S-25 merged, and `mister-clean.decision-evidence/1` landed in mister
 
 For each of S-32, S-33, S-34 and S-35, its verify slice (V-32, V-33, V-34, V-35) is run by QA from a different family, model and reasoning level from the author. It reruns every check of the slice on the frozen tip and applies every fail-without mutant of the slice's DONE list, which is written before dispatch. Each mutant turns its named test red. V-32 also recomputes one stale route by hand, from its `last_verified`, its `freshness_days` and the injected `now`. V-35 also recomputes one aggregate's qualification by hand from its `wilson_95` and `coverage`.
 
+## Resolved inconsistency: Stage 1 moving up to core (PM, 2026-12-17)
+
+S-26 says an assigned tier with no fitting model moves up `flash`, `core`, `frontier`; S-25's stage table allows only `flash`, `frontier` and `frontier-elite` at `pre_dispatch_extreme`. The more specific rule wins: `validate_route` also allows `core` at `pre_dispatch_extreme`, and only when the route carries a trigger `assigned_tier_empty_moved_up` (a Stage 1 move from an empty `flash`); `core` without that trigger at `pre_dispatch_extreme` is still `stage_tier_mismatch`. This is a reading of two approved sections against each other, not a departure from the owner's Dec 9 prompt, whose Stage 1 names no table.
+
 ## Order of dispatch
 
 S-24 and S-31 in parallel (disjoint write prefixes); then S-36 (the model-atlas re-pin to 2026.12.16-2, requested after local-1 and local-2 landed together), S-25, S-35 (decision-evidence/1 landed at mister-clean c79bc68), S-32, S-26 in order; S-34 after S-25; S-33 when model-atlas's `data_class` export is pinned (placed last in the PlanGraph until then); S-27 when the outrider packet schema is agreed; S-28 only on the owner's explicit approval after a confirmed frontier deadlock; S-29 after the owner answers the proposal's open question 10 and its five pre-dispatch checks pass. At most two DEV seats at once; QA one at a time.
