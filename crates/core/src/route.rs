@@ -10,10 +10,11 @@ use crate::execution_tier::ExecutionTier;
 use crate::freshness::{self, RouteFacts, RouteFreshness};
 use crate::money::declared;
 use crate::plan::{
-    ladder, plan_next, tier_status, tiers_considered, Plan, SkipReason, SkippedTier,
+    in_force_ids, ladder, plan_next, singles, tier_status, tiers_considered, Plan, SkipReason,
+    SkippedTier,
 };
 use crate::policy::Policy;
-use crate::qos::qos_gate;
+use crate::qos::{qos_gate, QosGateResult};
 use crate::registry::{Issue, Model, Registry};
 use crate::task::Task;
 use crate::tier::Tier;
@@ -24,7 +25,168 @@ pub const ROUTE_SCHEMA_VERSION: &str = ROUTE_V1;
 pub const ROUTE_RECORD_V1: &str = "tier-drop.route_record/1";
 pub const ROUTE_RECORD_V2: &str = "tier-drop.route_record/2";
 pub const ROUTE_RECORD_V3: &str = "tier-drop.route_record/3";
+pub const ROUTE_RECORD_V4: &str = "tier-drop.route_record/4";
 pub const ROUTE_RECORD_SCHEMA_VERSION: &str = ROUTE_RECORD_V1;
+pub const ROUTE_INPUTS_V1: &str = "tier-drop.route_inputs/1";
+pub const BASIS_POINTS_MAX: u16 = 10_000;
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, JsonSchema,
+)]
+#[serde(try_from = "u64", into = "u16")]
+pub struct BasisPoints(u16);
+
+impl BasisPoints {
+    pub fn get(self) -> u16 {
+        self.0
+    }
+
+    pub fn at(field: &str, value: u64) -> Result<BasisPoints, String> {
+        BasisPoints::try_from(value).map_err(|e| format!("{field}: {e}"))
+    }
+}
+
+impl TryFrom<u64> for BasisPoints {
+    type Error = String;
+
+    fn try_from(value: u64) -> Result<BasisPoints, String> {
+        match u16::try_from(value) {
+            Ok(bp) if bp <= BASIS_POINTS_MAX => Ok(BasisPoints(bp)),
+            Ok(_) | Err(_) => Err(format!(
+                "{value} basis points is above {BASIS_POINTS_MAX}; a probability in basis points is an integer from 0 to {BASIS_POINTS_MAX}"
+            )),
+        }
+    }
+}
+
+impl From<BasisPoints> for u16 {
+    fn from(bp: BasisPoints) -> u16 {
+        bp.0
+    }
+}
+
+fn core_success_bp<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BasisPoints, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    BasisPoints::at("probe.core_success_bp", value).map_err(serde::de::Error::custom)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum TaskTag {
+    ExactChangeSpecified,
+    GreenfieldArchitecture,
+    FormalSpecification,
+    FormalVerification,
+    SecurityCriticalCore,
+}
+
+impl TaskTag {
+    pub const ALL: [TaskTag; 5] = [
+        TaskTag::ExactChangeSpecified,
+        TaskTag::GreenfieldArchitecture,
+        TaskTag::FormalSpecification,
+        TaskTag::FormalVerification,
+        TaskTag::SecurityCriticalCore,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TaskTag::ExactChangeSpecified => "exact_change_specified",
+            TaskTag::GreenfieldArchitecture => "greenfield_architecture",
+            TaskTag::FormalSpecification => "formal_specification",
+            TaskTag::FormalVerification => "formal_verification",
+            TaskTag::SecurityCriticalCore => "security_critical_core",
+        }
+    }
+
+    pub fn frontier_trigger(self) -> Option<Trigger> {
+        match self {
+            TaskTag::ExactChangeSpecified => None,
+            TaskTag::GreenfieldArchitecture => Some(Trigger::TagGreenfieldArchitecture),
+            TaskTag::FormalSpecification => Some(Trigger::TagFormalSpecification),
+            TaskTag::FormalVerification => Some(Trigger::TagFormalVerification),
+            TaskTag::SecurityCriticalCore => Some(Trigger::TagSecurityCriticalCore),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StaticMetrics {
+    pub named_file_count: u32,
+    pub dependency_fan_out: u32,
+    pub tags: Vec<TaskTag>,
+}
+
+impl StaticMetrics {
+    pub fn has(&self, tag: TaskTag) -> bool {
+        self.tags.contains(&tag)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(try_from = "String", into = "String")]
+pub struct ProbeId(String);
+
+impl ProbeId {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for ProbeId {
+    type Error = String;
+
+    fn try_from(id: String) -> Result<ProbeId, String> {
+        if id.trim().is_empty() {
+            Err(
+                "probe.probe_id is empty; name the probe model's registry or harness id"
+                    .to_string(),
+            )
+        } else {
+            Ok(ProbeId(id))
+        }
+    }
+}
+
+impl From<ProbeId> for String {
+    fn from(id: ProbeId) -> String {
+        id.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrefillProbe {
+    pub probe_id: ProbeId,
+    #[serde(deserialize_with = "core_success_bp")]
+    pub core_success_bp: BasisPoints,
+}
+
+fn accepted_route_inputs_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    accepted_schema_version(deserializer, &[ROUTE_INPUTS_V1])
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PreDispatchInputs {
+    #[serde(deserialize_with = "accepted_route_inputs_version")]
+    pub schema_version: String,
+    #[serde(default)]
+    pub static_metrics: Option<StaticMetrics>,
+    #[serde(default)]
+    pub probe: Option<PrefillProbe>,
+}
+
+impl PreDispatchInputs {
+    pub fn supplied(&self) -> bool {
+        self.static_metrics.is_some() || self.probe.is_some()
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -170,6 +332,26 @@ pub enum Trigger {
     PreLlmTiersExcluded,
     #[serde(rename = "no_stage_1_inputs")]
     NoStage1Inputs,
+    #[serde(rename = "tag_greenfield_architecture")]
+    TagGreenfieldArchitecture,
+    #[serde(rename = "tag_formal_specification")]
+    TagFormalSpecification,
+    #[serde(rename = "tag_formal_verification")]
+    TagFormalVerification,
+    #[serde(rename = "tag_security_critical_core")]
+    TagSecurityCriticalCore,
+    #[serde(rename = "probe_core_near_zero")]
+    ProbeCoreNearZero { core_success_bp: BasisPoints },
+    #[serde(rename = "single_named_file")]
+    SingleNamedFile,
+    #[serde(rename = "zero_fan_out")]
+    ZeroFanOut,
+    #[serde(rename = "exact_change_specified")]
+    ExactChangeSpecified,
+    #[serde(rename = "not_extreme")]
+    NotExtreme,
+    #[serde(rename = "assigned_tier_empty_moved_up")]
+    AssignedTierEmptyMovedUp { tier: ExecutionTier },
 }
 
 impl Trigger {
@@ -183,11 +365,67 @@ impl Trigger {
             }
             Trigger::PreLlmTiersExcluded => "pre_llm_tiers_excluded",
             Trigger::NoStage1Inputs => "no_stage_1_inputs",
+            Trigger::TagGreenfieldArchitecture => "tag_greenfield_architecture",
+            Trigger::TagFormalSpecification => "tag_formal_specification",
+            Trigger::TagFormalVerification => "tag_formal_verification",
+            Trigger::TagSecurityCriticalCore => "tag_security_critical_core",
+            Trigger::ProbeCoreNearZero { .. } => "probe_core_near_zero",
+            Trigger::SingleNamedFile => "single_named_file",
+            Trigger::ZeroFanOut => "zero_fan_out",
+            Trigger::ExactChangeSpecified => "exact_change_specified",
+            Trigger::NotExtreme => "not_extreme",
+            Trigger::AssignedTierEmptyMovedUp { .. } => "assigned_tier_empty_moved_up",
         }
     }
 
     pub fn render(self) -> String {
-        self.as_str().to_string()
+        match self {
+            Trigger::ProbeCoreNearZero { core_success_bp } => {
+                format!(
+                    "{}: core_success_bp={}",
+                    self.as_str(),
+                    core_success_bp.get()
+                )
+            }
+            Trigger::AssignedTierEmptyMovedUp { tier } => {
+                format!("{}: {}", self.as_str(), tier.as_str())
+            }
+            Trigger::System1Open
+            | Trigger::System1AwaitsDisqualification
+            | Trigger::SpecializedSlmOpen
+            | Trigger::SpecializedSlmAwaitsDisqualification
+            | Trigger::PreLlmTiersExcluded
+            | Trigger::NoStage1Inputs
+            | Trigger::TagGreenfieldArchitecture
+            | Trigger::TagFormalSpecification
+            | Trigger::TagFormalVerification
+            | Trigger::TagSecurityCriticalCore
+            | Trigger::SingleNamedFile
+            | Trigger::ZeroFanOut
+            | Trigger::ExactChangeSpecified
+            | Trigger::NotExtreme => self.as_str().to_string(),
+        }
+    }
+
+    pub fn first_record_version(self) -> &'static str {
+        match self {
+            Trigger::System1Open
+            | Trigger::System1AwaitsDisqualification
+            | Trigger::SpecializedSlmOpen
+            | Trigger::SpecializedSlmAwaitsDisqualification
+            | Trigger::PreLlmTiersExcluded
+            | Trigger::NoStage1Inputs => ROUTE_RECORD_V1,
+            Trigger::TagGreenfieldArchitecture
+            | Trigger::TagFormalSpecification
+            | Trigger::TagFormalVerification
+            | Trigger::TagSecurityCriticalCore
+            | Trigger::ProbeCoreNearZero { .. }
+            | Trigger::SingleNamedFile
+            | Trigger::ZeroFanOut
+            | Trigger::ExactChangeSpecified
+            | Trigger::NotExtreme
+            | Trigger::AssignedTierEmptyMovedUp { .. } => ROUTE_RECORD_V4,
+        }
     }
 }
 
@@ -452,6 +690,7 @@ pub struct RouteDecision {
     pub triggers: Vec<Trigger>,
     pub decision_evidence: Option<DecisionEvidenceReport>,
     pub freshness: Option<RouteFreshness>,
+    pub pre_dispatch: Option<PreDispatchInputs>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -483,6 +722,8 @@ pub struct RouteInputs {
         skip_serializing_if = "Option::is_none"
     )]
     pub decision_evidence_sha256: Option<Option<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route_inputs: Option<PreDispatchInputs>,
 }
 
 fn sorted_unique(ids: impl Iterator<Item = String>) -> Vec<String> {
@@ -516,6 +757,7 @@ impl RouteInputs {
                     .map(|a| a.attempt_id.clone()),
             ),
             decision_evidence_sha256: None,
+            route_inputs: None,
         }
     }
 
@@ -529,7 +771,12 @@ fn accepted_route_record_version<'de, D: serde::Deserializer<'de>>(
 ) -> Result<String, D::Error> {
     accepted_schema_version(
         deserializer,
-        &[ROUTE_RECORD_V1, ROUTE_RECORD_V2, ROUTE_RECORD_V3],
+        &[
+            ROUTE_RECORD_V1,
+            ROUTE_RECORD_V2,
+            ROUTE_RECORD_V3,
+            ROUTE_RECORD_V4,
+        ],
     )
 }
 
@@ -604,9 +851,9 @@ impl TryFrom<RouteRecordFile> for RouteRecord {
                 "a {ROUTE_RECORD_V2} record requires decision_evidence and inputs.decision_evidence_sha256 (a sha256 or null); a {ROUTE_RECORD_V1} record carries neither"
             ));
         }
-        if version == ROUTE_RECORD_V3 && carried.len() == 1 {
+        if (version == ROUTE_RECORD_V3 || version == ROUTE_RECORD_V4) && carried.len() == 1 {
             return Err(format!(
-                "a {ROUTE_RECORD_V3} record carries decision_evidence and inputs.decision_evidence_sha256 together or neither; it carries only {}",
+                "a {version} record carries decision_evidence and inputs.decision_evidence_sha256 together or neither; it carries only {}",
                 carried.join("")
             ));
         }
@@ -619,6 +866,31 @@ impl TryFrom<RouteRecordFile> for RouteRecord {
             (ROUTE_RECORD_V1 | ROUTE_RECORD_V2, true) => {
                 return Err(format!(
                     "a {version} record cannot carry freshness; it belongs to {ROUTE_RECORD_V3}"
+                ))
+            }
+            _ => {}
+        }
+        let stage_1: Vec<String> = f
+            .triggers
+            .iter()
+            .filter(|t| t.first_record_version() == ROUTE_RECORD_V4)
+            .map(|t| t.as_str().to_string())
+            .collect();
+        match (version, f.inputs.route_inputs.is_some()) {
+            (ROUTE_RECORD_V4, false) => {
+                return Err(format!(
+                    "a {ROUTE_RECORD_V4} record requires inputs.route_inputs ({ROUTE_INPUTS_V1}); a {ROUTE_RECORD_V3} or older record carries none"
+                ))
+            }
+            (ROUTE_RECORD_V1 | ROUTE_RECORD_V2 | ROUTE_RECORD_V3, true) => {
+                return Err(format!(
+                    "a {version} record cannot carry inputs.route_inputs; it belongs to {ROUTE_RECORD_V4}"
+                ))
+            }
+            (ROUTE_RECORD_V1 | ROUTE_RECORD_V2 | ROUTE_RECORD_V3, false) if !stage_1.is_empty() => {
+                return Err(format!(
+                    "a {version} record cannot hold the triggers {}; they belong to {ROUTE_RECORD_V4}",
+                    stage_1.join(", ")
                 ))
             }
             _ => {}
@@ -661,10 +933,16 @@ impl RouteRecord {
             .decision_evidence
             .as_ref()
             .map(|report| report.sha256.clone());
-        let schema_version = match (&decision.freshness, &decision.decision_evidence) {
-            (Some(_), _) => ROUTE_RECORD_V3,
-            (None, Some(_)) => ROUTE_RECORD_V2,
-            (None, None) => ROUTE_RECORD_V1,
+        inputs.route_inputs = decision.pre_dispatch.clone();
+        let schema_version = match (
+            &decision.pre_dispatch,
+            &decision.freshness,
+            &decision.decision_evidence,
+        ) {
+            (Some(_), _, _) => ROUTE_RECORD_V4,
+            (None, Some(_), _) => ROUTE_RECORD_V3,
+            (None, None, Some(_)) => ROUTE_RECORD_V2,
+            (None, None, None) => ROUTE_RECORD_V1,
         };
         let inputs_sha256 = inputs.sha256();
         let mut record = RouteRecord {
@@ -921,6 +1199,7 @@ fn finish(
         triggers,
         decision_evidence: None,
         freshness: None,
+        pre_dispatch: None,
     }))
 }
 
@@ -929,11 +1208,13 @@ impl RouteOutcome {
         self,
         report: Option<DecisionEvidenceReport>,
         freshness: Option<RouteFreshness>,
+        pre_dispatch: Option<&PreDispatchInputs>,
     ) -> RouteOutcome {
         match self {
             RouteOutcome::Routed(mut decision) => {
                 decision.decision_evidence = report;
                 decision.freshness = freshness;
+                decision.pre_dispatch = pre_dispatch.cloned();
                 RouteOutcome::Routed(decision)
             }
             refused @ RouteOutcome::Refused { .. } => refused,
@@ -1013,6 +1294,29 @@ pub fn route_with_evidence(
     supplied: RouteEvidence<'_>,
     now: UtcInstant,
 ) -> RouteOutcome {
+    route_with_inputs(
+        task,
+        registry,
+        disqualifications,
+        attempts,
+        policy,
+        supplied,
+        None,
+        now,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn route_with_inputs(
+    task: &Task,
+    registry: &Registry,
+    disqualifications: &[Disqualification],
+    attempts: &[Attempt],
+    policy: &Policy,
+    supplied: RouteEvidence<'_>,
+    pre_dispatch: Option<&PreDispatchInputs>,
+    now: UtcInstant,
+) -> RouteOutcome {
     let misbound = misbound_disqualifications(disqualifications, task, registry);
     if !misbound.is_empty() {
         return refused(misbound);
@@ -1084,7 +1388,7 @@ pub fn route_with_evidence(
             vec![trigger],
             proof,
         )
-        .with_reports(report, freshness);
+        .with_reports(report, freshness, pre_dispatch);
     }
     let kept = match &evidence {
         Some(gate) if stage0.iter().any(evidence_excluded) => {
@@ -1125,16 +1429,165 @@ pub fn route_with_evidence(
         };
     }
     let proof = proofs(&stage0, &pre_llm_tiers);
-    finish(
-        Stage::DispatchToOutrider,
-        AssignedTier::OutriderScout,
-        None,
-        Vec::new(),
-        stage0,
-        vec![Trigger::PreLlmTiersExcluded, Trigger::NoStage1Inputs],
-        proof,
-    )
-    .with_reports(report, freshness)
+    let (assigned, extreme) = match pre_dispatch_extreme(pre_dispatch, policy) {
+        PreDispatch::Outrider(trigger) => {
+            return finish(
+                Stage::DispatchToOutrider,
+                AssignedTier::OutriderScout,
+                None,
+                Vec::new(),
+                stage0,
+                vec![Trigger::PreLlmTiersExcluded, trigger],
+                proof,
+            )
+            .with_reports(report, freshness, pre_dispatch)
+        }
+        PreDispatch::Extreme { tier, triggers } => (tier, triggers),
+    };
+    let offer = Offer {
+        task,
+        registry,
+        gate: &gate,
+        disqualifications,
+        tried: &tried,
+        policy,
+    };
+    let mut moved = Vec::new();
+    for (execution_tier, tier) in MOVE_UP.iter().skip_while(|(e, _)| *e != assigned) {
+        let candidates = offer.candidates(*execution_tier, *tier);
+        if candidates.is_empty() {
+            moved.push(Trigger::AssignedTierEmptyMovedUp {
+                tier: *execution_tier,
+            });
+            continue;
+        }
+        let mut triggers = vec![Trigger::PreLlmTiersExcluded];
+        triggers.extend(extreme);
+        triggers.extend(moved);
+        return finish(
+            Stage::PreDispatchExtreme,
+            AssignedTier::from(*execution_tier),
+            Some(*tier),
+            candidates,
+            stage0,
+            triggers,
+            proof,
+        )
+        .with_reports(report, freshness, pre_dispatch);
+    }
+    refused(vec![issue(
+        "no_llm_candidate",
+        format!(
+            "the pre-dispatch filter assigned task {} in family {} to `{}` ({}), and no fitting, untried single is left at `{}` or above ({}); the route never moves down and never moves to frontier-elite, so there is no route",
+            task.task_id,
+            task.family,
+            assigned.as_str(),
+            extreme
+                .iter()
+                .map(|t| t.render())
+                .collect::<Vec<_>>()
+                .join(", "),
+            assigned.as_str(),
+            MOVE_UP
+                .iter()
+                .skip_while(|(e, _)| *e != assigned)
+                .map(|(e, _)| e.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+    )])
+}
+
+const MOVE_UP: [(ExecutionTier, Tier); 3] = [
+    (ExecutionTier::Flash, Tier::CheapGeneralist),
+    (ExecutionTier::Core, Tier::Frontier),
+    (ExecutionTier::Frontier, Tier::Frontier),
+];
+
+enum PreDispatch {
+    Extreme {
+        tier: ExecutionTier,
+        triggers: Vec<Trigger>,
+    },
+    Outrider(Trigger),
+}
+
+fn pre_dispatch_extreme(inputs: Option<&PreDispatchInputs>, policy: &Policy) -> PreDispatch {
+    let Some(inputs) = inputs.filter(|i| i.supplied()) else {
+        return PreDispatch::Outrider(Trigger::NoStage1Inputs);
+    };
+    let metrics = inputs.static_metrics.as_ref();
+    let mut frontier: Vec<Trigger> = metrics
+        .map(|m| {
+            TaskTag::ALL
+                .into_iter()
+                .filter(|tag| m.has(*tag))
+                .filter_map(TaskTag::frontier_trigger)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Some(probe) = &inputs.probe {
+        if probe.core_success_bp <= policy.route().probe_core_near_zero_bp {
+            frontier.push(Trigger::ProbeCoreNearZero {
+                core_success_bp: probe.core_success_bp,
+            });
+        }
+    }
+    if !frontier.is_empty() {
+        return PreDispatch::Extreme {
+            tier: ExecutionTier::Frontier,
+            triggers: frontier,
+        };
+    }
+    match metrics {
+        Some(m)
+            if m.named_file_count == 1
+                && m.dependency_fan_out == 0
+                && m.has(TaskTag::ExactChangeSpecified) =>
+        {
+            PreDispatch::Extreme {
+                tier: ExecutionTier::Flash,
+                triggers: vec![
+                    Trigger::SingleNamedFile,
+                    Trigger::ZeroFanOut,
+                    Trigger::ExactChangeSpecified,
+                ],
+            }
+        }
+        Some(_) | None => PreDispatch::Outrider(Trigger::NotExtreme),
+    }
+}
+
+struct Offer<'a> {
+    task: &'a Task,
+    registry: &'a Registry,
+    gate: &'a QosGateResult,
+    disqualifications: &'a [Disqualification],
+    tried: &'a [&'a Candidate],
+    policy: &'a Policy,
+}
+
+impl Offer<'_> {
+    fn candidates(&self, execution_tier: ExecutionTier, tier: Tier) -> Vec<Candidate> {
+        if !in_force_ids(self.disqualifications, self.task, tier, self.registry).is_empty() {
+            return Vec::new();
+        }
+        let models: Vec<&Model> = self
+            .registry
+            .models
+            .iter()
+            .filter(|m| {
+                m.tier == tier
+                    && m.effective_execution_tier() == execution_tier
+                    && m.fits(self.task)
+                    && self.gate.is_qualified(&m.id)
+            })
+            .collect();
+        singles(&models, self.registry, self.policy)
+            .into_iter()
+            .filter(|c| !self.tried.contains(&c))
+            .collect()
+    }
 }
 
 fn ascii_escaped(text: &str) -> String {

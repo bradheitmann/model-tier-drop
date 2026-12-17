@@ -20,8 +20,8 @@ use tier_drop_cli::atlas::{self, Export, EXPORT_SCHEMA};
 use tier_drop_cli::canary;
 use tier_drop_core::decision_evidence::DecisionEvidence;
 use tier_drop_core::route::{
-    emitted_json, route_with_evidence, validate_route, Route, RouteEvidence, RouteInputs,
-    RouteOutcome, RouteRecord,
+    emitted_json, route_with_inputs, validate_route, PreDispatchInputs, Route, RouteEvidence,
+    RouteInputs, RouteOutcome, RouteRecord,
 };
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
@@ -238,6 +238,8 @@ enum Command {
         atlas_export: Option<PathBuf>,
         #[arg(long)]
         canary_status: Option<PathBuf>,
+        #[arg(long)]
+        inputs: Option<PathBuf>,
     },
     /// Print JSON Schema for every record type, or for the one named.
     Schemas {
@@ -908,6 +910,7 @@ fn cmd_route(
     ledger: Option<&Path>,
     policy: Option<&Path>,
     decision_evidence: Option<&Path>,
+    pre_dispatch: Option<&Path>,
     flags: FreshnessFlags<'_>,
 ) -> Result<Done, CliError> {
     let now = now_or_clock(flags.now)?;
@@ -926,6 +929,9 @@ fn cmd_route(
         }
         None => None,
     };
+    let pre_dispatch = pre_dispatch
+        .map(|path| read_json::<PreDispatchInputs>(path, "route_inputs"))
+        .transpose()?;
     let routes = route_facts_of(&registry, flags.atlas_export, flags.canary_status)?;
     let ledger = ledger.map(Ledger::new);
     let (dqs, attempts) = match &ledger {
@@ -938,7 +944,7 @@ fn cmd_route(
         ),
         None => (Vec::new(), Vec::new()),
     };
-    let decision = match route_with_evidence(
+    let decision = match route_with_inputs(
         &task,
         &registry,
         &dqs,
@@ -948,6 +954,7 @@ fn cmd_route(
             decision_evidence: evidence.as_ref(),
             routes: routes.as_ref(),
         },
+        pre_dispatch.as_ref(),
         now,
     ) {
         RouteOutcome::Routed(decision) => decision,
@@ -1153,12 +1160,14 @@ fn run(cli: Cli) -> Result<Done, CliError> {
             now,
             atlas_export,
             canary_status,
+            inputs,
         } => cmd_route(
             &task,
             &registry,
             ledger.as_deref(),
             policy.as_deref(),
             decision_evidence.as_deref(),
+            inputs.as_deref(),
             FreshnessFlags {
                 now,
                 atlas_export: atlas_export.as_deref(),

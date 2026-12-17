@@ -310,7 +310,7 @@ fn ledger_verify_names_the_tampered_attempt_line() {
 }
 
 #[test]
-fn schemas_lists_thirteen_and_names_routing_decision() {
+fn schemas_lists_fourteen_and_names_routing_decision() {
     let tmp = TempDir::new("schemas");
     let dir = tmp.path();
     let one = run(dir, &["schemas", "routing_decision"], None);
@@ -340,12 +340,13 @@ fn schemas_lists_thirteen_and_names_routing_decision() {
             "policy",
             "registry",
             "route",
+            "route_inputs",
             "route_record",
             "routing_decision",
             "task"
         ]
     );
-    assert_eq!(keys.len(), 13);
+    assert_eq!(keys.len(), 14);
     assert_eq!(code(&run(dir, &["schemas", "nope"], None)), 2);
 }
 
@@ -818,7 +819,7 @@ fn attempt_record_assesses_disqualification_on_the_ledgers_held_out_items_only()
     setup_files(dir);
     let o = run(dir, &["policy", "default"], None);
     let mut policy = stdout_json(&o);
-    assert_eq!(policy["schema_version"], "tier-drop.policy/4");
+    assert_eq!(policy["schema_version"], "tier-drop.policy/5");
     policy["disqualify"]["require_full_coverage"] = serde_json::json!(false);
     std::fs::write(dir.join("policy.json"), policy.to_string()).unwrap();
 
@@ -2044,4 +2045,205 @@ fn route_names_an_atlas_route_only_with_the_export() {
         );
         assert_eq!(code(&o), 2, "{bad}");
     }
+}
+
+fn write_route_inputs(dir: &Path, file: &str, body: Value) {
+    let mut v = serde_json::json!({ "schema_version": "tier-drop.route_inputs/1", "static_metrics": null, "probe": null });
+    for (k, val) in body.as_object().unwrap() {
+        v[k] = val.clone();
+    }
+    std::fs::write(dir.join(file), v.to_string()).unwrap();
+}
+
+fn route_with_inputs(dir: &Path, task: &str, inputs: &str, ledger: Option<&str>) -> Output {
+    let mut args = route_cmd(task, ledger);
+    args.extend(["--inputs", inputs, "--now", FIXED_NOW]);
+    run(dir, &args, None)
+}
+
+#[test]
+fn route_inputs_flag_routes_stage_1_on_the_built_binary() {
+    let tmp = TempDir::new("route-inputs");
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    let metrics = |files: u32, fan_out: u32, tags: &[&str]| serde_json::json!({ "static_metrics": { "named_file_count": files, "dependency_fan_out": fan_out, "tags": tags } });
+    write_route_inputs(
+        dir,
+        "frontier.json",
+        metrics(3, 2, &["security_critical_core"]),
+    );
+    write_route_inputs(
+        dir,
+        "flash.json",
+        metrics(1, 0, &["exact_change_specified"]),
+    );
+    write_route_inputs(
+        dir,
+        "scout.json",
+        metrics(1, 1, &["exact_change_specified"]),
+    );
+    write_route_inputs(
+        dir,
+        "probe.json",
+        serde_json::json!({ "probe": { "probe_id": "probe-1", "core_success_bp": 300 } }),
+    );
+    write_route_inputs(
+        dir,
+        "too-high.json",
+        serde_json::json!({ "probe": { "probe_id": "probe-1", "core_success_bp": 10001 } }),
+    );
+    for (file, stage, tier, last) in [
+        (
+            "frontier.json",
+            "pre_dispatch_extreme",
+            "frontier",
+            "tag_security_critical_core",
+        ),
+        (
+            "flash.json",
+            "pre_dispatch_extreme",
+            "flash",
+            "exact_change_specified",
+        ),
+        (
+            "scout.json",
+            "dispatch_to_outrider",
+            "outrider-scout",
+            "not_extreme",
+        ),
+        (
+            "probe.json",
+            "pre_dispatch_extreme",
+            "frontier",
+            "probe_core_near_zero: core_success_bp=300",
+        ),
+    ] {
+        let o = route_with_inputs(dir, "generate.json", file, Some("ledger"));
+        assert_eq!(
+            code(&o),
+            0,
+            "{file}: {}",
+            String::from_utf8_lossy(&o.stdout)
+        );
+        let printed = stdout_json(&o);
+        assert_eq!(printed["stage"], stage, "{file}");
+        assert_eq!(printed["assigned_tier"], tier, "{file}");
+        let triggers = printed["triggers"].as_array().unwrap();
+        assert_eq!(triggers[0], "pre_llm_tiers_excluded");
+        assert_eq!(triggers.last().unwrap(), last, "{file}");
+    }
+    let stored = lines(&dir.join("ledger/routes.jsonl"));
+    assert_eq!(stored.len(), 4);
+    for (line, file) in
+        stored
+            .iter()
+            .zip(["frontier.json", "flash.json", "scout.json", "probe.json"])
+    {
+        let rec: Value = serde_json::from_str(line).unwrap();
+        assert_eq!(rec["schema_version"], "tier-drop.route_record/4");
+        let given: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+        assert_eq!(rec["inputs"]["route_inputs"], given, "{file}");
+        assert_eq!(canonical_line(&rec), format!("{line}\n"));
+    }
+    let verify = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
+    assert_eq!(
+        code(&verify),
+        0,
+        "{}",
+        String::from_utf8_lossy(&verify.stdout)
+    );
+    let without = run(dir, &route_cmd("generate.json", None), None);
+    assert_eq!(stdout_json(&without)["triggers"][1], "no_stage_1_inputs");
+    let refused = route_with_inputs(dir, "generate.json", "too-high.json", Some("ledger"));
+    assert_eq!(code(&refused), 1);
+    let error = &stdout_json(&refused)["error"];
+    assert_eq!(error["code"], "invalid_route_inputs");
+    let message = error["message"].as_str().unwrap();
+    assert!(
+        message.contains("probe.core_success_bp") && message.contains("10001"),
+        "{message}"
+    );
+    assert_eq!(lines(&dir.join("ledger/routes.jsonl")).len(), 4);
+    let missing = route_with_inputs(dir, "generate.json", "absent.json", None);
+    assert_eq!(code(&missing), 1);
+    assert_eq!(stdout_json(&missing)["error"]["code"], "file_unreadable");
+}
+
+#[test]
+fn disqualification_expiry_with_a_fractional_second_is_judged_as_an_instant() {
+    let tmp = TempDir::new("dq-fractional");
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    let o = run(
+        dir,
+        &[
+            "disqualify",
+            "--ledger",
+            "ledger",
+            "--registry",
+            "registry.json",
+            "--family",
+            "ticket.priority",
+            "--tier",
+            "system_one",
+            "--reason",
+            "operator",
+            "--evidence",
+            "a-0",
+            "--detail",
+            "operator review",
+            "--expires-at",
+            FIXED_NOW,
+        ],
+        None,
+    );
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stderr));
+    let id = stdout_json(&o)["disqualification_id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let path = dir.join("ledger/disqualifications.jsonl");
+    let reseal = |expires_at: &str| {
+        let mut record: Value = serde_json::from_str(&lines(&path)[0]).unwrap();
+        record["expires_at"] = Value::String(expires_at.to_string());
+        let mut unsealed = record.clone();
+        unsealed.as_object_mut().unwrap().remove("record_sha256");
+        record["record_sha256"] = Value::String(tier_drop_core::sha256_hex(
+            tier_drop_core::canonical_json(&unsealed).as_bytes(),
+        ));
+        std::fs::write(&path, canonical_line(&record)).unwrap();
+    };
+    let routed = || {
+        let mut args = route_cmd("classify.json", Some("ledger"));
+        args.extend(["--now", FIXED_NOW]);
+        let o = run(dir, &args, None);
+        assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+        std::fs::remove_file(dir.join("ledger/routes.jsonl")).unwrap();
+        stdout_json(&o)
+    };
+    let fractional = "2026-12-16T12:00:00.5Z";
+    assert!(fractional < FIXED_NOW);
+    reseal(fractional);
+    let verify = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
+    assert_eq!(
+        code(&verify),
+        0,
+        "{}",
+        String::from_utf8_lossy(&verify.stdout)
+    );
+    let in_force = routed();
+    assert_eq!(in_force["assigned_tier"], "outrider-scout", "{in_force}");
+    let proof = in_force["tier_drop_proof"]["system_1_exclusion"]
+        .as_str()
+        .unwrap();
+    assert!(
+        proof.contains("system_one: disqualified:") && proof.contains(&id),
+        "{proof}"
+    );
+    reseal("2026-12-16T11:59:59.5Z");
+    let expired = routed();
+    assert_eq!(expired["assigned_tier"], "system-1", "{expired}");
 }

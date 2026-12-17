@@ -6,6 +6,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::decision_evidence::{DecisionEvidencePolicy, Fraction};
+use crate::route::BasisPoints;
 
 /// The default policy file, embedded at compile time.
 pub const POLICY_DEFAULT_JSON: &str = include_str!("../../../registry/policy.default.json");
@@ -14,6 +15,8 @@ pub const POLICY_V1: &str = "tier-drop.policy/1";
 pub const POLICY_V2: &str = "tier-drop.policy/2";
 pub const POLICY_V3: &str = "tier-drop.policy/3";
 pub const POLICY_V4: &str = "tier-drop.policy/4";
+pub const POLICY_V5: &str = "tier-drop.policy/5";
+pub const PROBE_CORE_NEAR_ZERO_BP_GUESS: u16 = 500;
 pub const REJECT_STALE_DEFAULT: bool = false;
 pub const S1_MIN_ACCURACY_LOWER_GUESS: &str = "0.8";
 pub const S1_MIN_COVERAGE_GUESS: &str = "0.9";
@@ -53,6 +56,8 @@ pub struct Policy {
     pub decision_evidence: Option<DecisionEvidencePolicy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub freshness: Option<FreshnessPolicy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub route: Option<RoutePolicy>,
 }
 
 impl Policy {
@@ -67,12 +72,37 @@ impl Policy {
             reject_stale: REJECT_STALE_DEFAULT,
         })
     }
+
+    pub fn route(&self) -> RoutePolicy {
+        self.route.clone().unwrap_or_else(route_guess)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FreshnessPolicy {
     pub reject_stale: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RoutePolicy {
+    #[serde(deserialize_with = "probe_core_near_zero_bp")]
+    pub probe_core_near_zero_bp: BasisPoints,
+}
+
+fn probe_core_near_zero_bp<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BasisPoints, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    BasisPoints::at("route.probe_core_near_zero_bp", value).map_err(serde::de::Error::custom)
+}
+
+pub fn route_guess() -> RoutePolicy {
+    RoutePolicy {
+        probe_core_near_zero_bp: BasisPoints::try_from(u64::from(PROBE_CORE_NEAR_ZERO_BP_GUESS))
+            .expect("the guessed threshold is at most 10000 basis points"),
+    }
 }
 
 pub fn decision_evidence_guess() -> DecisionEvidencePolicy {
@@ -250,6 +280,8 @@ struct PolicyFile {
     decision_evidence: Option<DecisionEvidencePolicy>,
     #[serde(default)]
     freshness: Option<FreshnessPolicy>,
+    #[serde(default)]
+    route: Option<RoutePolicy>,
 }
 
 impl TryFrom<PolicyFile> for Policy {
@@ -280,6 +312,11 @@ impl TryFrom<PolicyFile> for Policy {
                 )
             })
         };
+        let carries_route = |version: &str| {
+            f.route.as_ref().map(|_| {
+                format!("a {version} policy cannot carry route; set schema_version to {POLICY_V5}")
+            })
+        };
         let decision_evidence_shape = "decision_evidence ({ \"required\", \"min_accuracy_lower\", \"min_coverage\", \"question_for_family\" })";
         let mut problems: Vec<String> = Vec::new();
         match f.schema_version.as_str() {
@@ -299,6 +336,7 @@ impl TryFrom<PolicyFile> for Policy {
                 }
                 problems.extend(carries_decision_evidence(POLICY_V1));
                 problems.extend(carries_freshness(POLICY_V1));
+                problems.extend(carries_route(POLICY_V1));
             }
             POLICY_V2 => {
                 let missing = v2_missing();
@@ -310,6 +348,7 @@ impl TryFrom<PolicyFile> for Policy {
                 }
                 problems.extend(carries_decision_evidence(POLICY_V2));
                 problems.extend(carries_freshness(POLICY_V2));
+                problems.extend(carries_route(POLICY_V2));
             }
             POLICY_V3 => {
                 let mut missing = v2_missing();
@@ -323,8 +362,9 @@ impl TryFrom<PolicyFile> for Policy {
                     ));
                 }
                 problems.extend(carries_freshness(POLICY_V3));
+                problems.extend(carries_route(POLICY_V3));
             }
-            POLICY_V4 => {
+            version @ (POLICY_V4 | POLICY_V5) => {
                 let mut missing = v2_missing();
                 if f.decision_evidence.is_none() {
                     missing.push(decision_evidence_shape);
@@ -332,15 +372,21 @@ impl TryFrom<PolicyFile> for Policy {
                 if f.freshness.is_none() {
                     missing.push("freshness ({ \"reject_stale\": true | false })");
                 }
+                if version == POLICY_V5 && f.route.is_none() {
+                    missing.push("route ({ \"probe_core_near_zero_bp\": 0 to 10000 })");
+                }
                 if !missing.is_empty() {
                     problems.push(format!(
-                        "a {POLICY_V4} policy requires {}",
+                        "a {version} policy requires {}",
                         missing.join(" and ")
                     ));
                 }
+                if version == POLICY_V4 {
+                    problems.extend(carries_route(POLICY_V4));
+                }
             }
             other => problems.push(format!(
-                "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1}, {POLICY_V2}, {POLICY_V3} and {POLICY_V4}; a newer version needs a newer tier-drop"
+                "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1}, {POLICY_V2}, {POLICY_V3}, {POLICY_V4} and {POLICY_V5}; a newer version needs a newer tier-drop"
             )),
         }
         if let Some(de) = &f.decision_evidence {
@@ -370,6 +416,7 @@ impl TryFrom<PolicyFile> for Policy {
             holdout: f.holdout,
             decision_evidence: f.decision_evidence,
             freshness: f.freshness,
+            route: f.route,
         })
     }
 }
@@ -399,7 +446,13 @@ mod tests {
         let p = Policy::default();
         let file: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
         assert_eq!(serde_json::to_value(&p).unwrap(), file);
-        assert_eq!(p.schema_version, "tier-drop.policy/4");
+        assert_eq!(p.schema_version, "tier-drop.policy/5");
+        assert_eq!(p.route, Some(route_guess()));
+        assert_eq!(
+            p.route().probe_core_near_zero_bp.get(),
+            PROBE_CORE_NEAR_ZERO_BP_GUESS
+        );
+        assert_eq!(PROBE_CORE_NEAR_ZERO_BP_GUESS, 500);
         assert_eq!(
             p.freshness,
             Some(FreshnessPolicy {
@@ -460,10 +513,13 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
         v["schema_version"] = json!(version);
         v["disqualify"] = disqualify;
-        if version != POLICY_V3 && version != POLICY_V4 {
+        if version != POLICY_V5 {
+            v.as_object_mut().unwrap().remove("route");
+        }
+        if version != POLICY_V3 && version != POLICY_V4 && version != POLICY_V5 {
             v.as_object_mut().unwrap().remove("decision_evidence");
         }
-        if version != POLICY_V4 {
+        if version != POLICY_V4 && version != POLICY_V5 {
             v.as_object_mut().unwrap().remove("freshness");
         }
         v
@@ -596,9 +652,9 @@ mod tests {
         v["disqualify"]["confidence"] = json!(0.95);
         refusal(v);
         let mut v: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
-        v["schema_version"] = json!("tier-drop.policy/5");
+        v["schema_version"] = json!("tier-drop.policy/6");
         let e = refusal(v);
+        assert!(e.contains("tier-drop.policy/6"), "{e}");
         assert!(e.contains("tier-drop.policy/5"), "{e}");
-        assert!(e.contains("tier-drop.policy/4"), "{e}");
     }
 }

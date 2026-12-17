@@ -3,7 +3,7 @@ use tier_drop_core::decision_evidence::{
     DecisionEvidence, DecisionEvidencePolicy, Fraction, NotQualified, Scoring, Split,
 };
 use tier_drop_core::policy::{
-    POLICY_V3, POLICY_V4, S1_MIN_ACCURACY_LOWER_GUESS, S1_MIN_COVERAGE_GUESS,
+    POLICY_V3, POLICY_V5, S1_MIN_ACCURACY_LOWER_GUESS, S1_MIN_COVERAGE_GUESS,
 };
 use tier_drop_core::route::{
     route, route_with_decision_evidence, validate_route_record, AssignedTier,
@@ -367,6 +367,7 @@ fn evidence_absent_and_not_required_changes_nothing() {
         v["schema_version"] = json!("tier-drop.policy/2");
         v.as_object_mut().unwrap().remove("decision_evidence");
         v.as_object_mut().unwrap().remove("freshness");
+        v.as_object_mut().unwrap().remove("route");
         v
     })
     .unwrap();
@@ -512,6 +513,7 @@ fn policy_v2_reads_with_an_empty_question_map() {
     let mut v = serde_json::to_value(Policy::default()).unwrap();
     v["schema_version"] = json!("tier-drop.policy/2");
     v.as_object_mut().unwrap().remove("freshness");
+    v.as_object_mut().unwrap().remove("route");
     let carried = serde_json::from_value::<Policy>(v.clone())
         .unwrap_err()
         .to_string();
@@ -535,7 +537,7 @@ fn policy_v2_reads_with_an_empty_question_map() {
     assert!(system_one_detail(&d)
         .contains("question_for_family has no entry for family `ticket.priority`"));
     let mut v3 = serde_json::to_value(Policy::default()).unwrap();
-    assert_eq!(v3["schema_version"], POLICY_V4);
+    assert_eq!(v3["schema_version"], POLICY_V5);
     v3["schema_version"] = json!(POLICY_V3);
     v3.as_object_mut().unwrap().remove("freshness");
     v3.as_object_mut().unwrap().remove("decision_evidence");

@@ -116,6 +116,10 @@ pub fn all_schemas() -> BTreeMap<&'static str, schemars::Schema> {
     let mut out = schemas();
     out.insert("route", schemars::schema_for!(route::Route));
     out.insert("route_record", schemars::schema_for!(route::RouteRecord));
+    out.insert(
+        "route_inputs",
+        schemars::schema_for!(route::PreDispatchInputs),
+    );
     out
 }
 
@@ -157,13 +161,13 @@ mod tests {
     }
 
     #[test]
-    fn all_schemas_are_the_eleven_plus_route_and_route_record() {
+    fn all_schemas_are_the_eleven_plus_route_route_record_and_route_inputs() {
         let all = all_schemas();
         let mut expected: Vec<&str> = schemas().keys().copied().collect();
-        expected.extend(["route", "route_record"]);
+        expected.extend(["route", "route_record", "route_inputs"]);
         expected.sort_unstable();
         assert_eq!(all.keys().copied().collect::<Vec<_>>(), expected);
-        assert_eq!(all.len(), 13);
+        assert_eq!(all.len(), 14);
         let title = |name: &str| {
             all[name]
                 .as_value()
@@ -173,5 +177,6 @@ mod tests {
         };
         assert_eq!(title("route").as_deref(), Some("Route"));
         assert_eq!(title("route_record").as_deref(), Some("RouteRecord"));
+        assert_eq!(title("route_inputs").as_deref(), Some("PreDispatchInputs"));
     }
 }
