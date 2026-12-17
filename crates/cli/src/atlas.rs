@@ -36,7 +36,8 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use tier_drop_core::Issue;
+use tier_drop_core::utc::utc_day;
+use tier_drop_core::{Issue, Registry, RouteFact};
 
 /// The export schema this module reads.
 pub const EXPORT_SCHEMA: &str = "model-atlas.export/1";
@@ -145,6 +146,22 @@ impl Export {
             .into_iter()
             .filter(|r| r.card.as_deref() == Some(card_id))
             .collect()
+    }
+
+    pub fn route_for_wire(&self, provider_id: &str, wire_id: &str) -> Option<Route> {
+        let provider = format!("provider.{provider_id}");
+        let mut joined = self.routes().into_iter().filter(|r| {
+            r.provider.as_deref() == Some(provider.as_str())
+                && r.provider_model_id
+                    .as_ref()
+                    .and_then(|f| f.value.as_ref())
+                    .and_then(Value::as_str)
+                    == Some(wire_id)
+        });
+        match (joined.next(), joined.next()) {
+            (Some(only), None) => Some(only),
+            (None, _) | (Some(_), Some(_)) => None,
+        }
     }
 
     /// One route's cost, basis and free flag, with any issue the reading raised.
@@ -270,6 +287,14 @@ pub struct Route {
     /// Why no card is named, when it is not. A route is read by id either way.
     #[serde(default)]
     pub card_unknown: Option<String>,
+    #[serde(default)]
+    pub provider: Option<String>,
+    #[serde(default)]
+    pub provider_model_id: Option<Fact>,
+    #[serde(default)]
+    pub last_verified: Option<Value>,
+    #[serde(default)]
+    pub freshness_days: Option<Value>,
     /// The tariff: a table of price facts with `cost_basis` in export -4, or one fact in earlier
     /// exports. An unpriced route carries `unknown`, never zeros.
     #[serde(default)]
@@ -942,5 +967,115 @@ pub fn resolve(card: &Card, route: Option<&Route>) -> ResolvedFacts {
         cost,
         routes,
         issues,
+    }
+}
+
+fn route_freshness(route: &Route) -> Result<(String, u32), Vec<String>> {
+    let mut problems = Vec::new();
+    let last_verified = match route.last_verified.as_ref().map(|v| v.as_str()) {
+        None => {
+            problems.push("no last_verified".to_string());
+            None
+        }
+        Some(None) => {
+            problems.push("a last_verified that is not text".to_string());
+            None
+        }
+        Some(Some(text)) => match utc_day(text) {
+            Ok(_) => Some(text.to_string()),
+            Err(why) => {
+                problems.push(format!("last_verified {why}"));
+                None
+            }
+        },
+    };
+    let freshness_days = match route.freshness_days.as_ref() {
+        None => {
+            problems.push("no freshness_days".to_string());
+            None
+        }
+        Some(value) => match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(days) => Some(days),
+            None => {
+                problems.push(format!(
+                    "freshness_days {value}, which is not a whole number of days"
+                ));
+                None
+            }
+        },
+    };
+    match (last_verified, freshness_days) {
+        (Some(last_verified), Some(days)) if problems.is_empty() => Ok((last_verified, days)),
+        _ => Err(problems),
+    }
+}
+
+pub fn route_facts(export: &Export, registry: &Registry) -> Result<Vec<RouteFact>, Vec<Issue>> {
+    let mut facts = Vec::new();
+    let mut issues = Vec::new();
+    for model in &registry.models {
+        let (Some(route_id), Some(version)) =
+            (model.atlas_route_id(), model.atlas_route_export_version())
+        else {
+            continue;
+        };
+        if version != export.export_version {
+            issues.push(issue(
+                "atlas_route_version_mismatch",
+                format!(
+                    "model `{}` names atlas_route `{route_id}` at export {version}; the export read is {}",
+                    model.id, export.export_version
+                ),
+            ));
+            continue;
+        }
+        let Some(route) = export.route(route_id) else {
+            issues.push(issue(
+                "atlas_route_unresolved",
+                format!(
+                    "model `{}` names atlas_route `{route_id}`, which export {} does not carry",
+                    model.id, export.export_version
+                ),
+            ));
+            continue;
+        };
+        if let Some(card) = model.atlas_ref_card() {
+            let stated = match (&route.card, &route.card_unknown) {
+                (Some(card), _) => format!("card `{card}`"),
+                (None, Some(reason)) => format!("no card (card_unknown: {reason})"),
+                (None, None) => "no card".to_string(),
+            };
+            if route.card.as_deref() != Some(card) {
+                issues.push(issue(
+                    "atlas_card_mismatch",
+                    format!(
+                        "model `{}` has atlas_ref card `{card}`, but its atlas_route `{route_id}` names {stated}",
+                        model.id
+                    ),
+                ));
+                continue;
+            }
+        }
+        match route_freshness(&route) {
+            Ok((last_verified, freshness_days)) => facts.push(RouteFact {
+                model_id: model.id.clone(),
+                route_id: route.id.clone(),
+                last_verified,
+                freshness_days,
+            }),
+            Err(problems) => issues.push(issue(
+                "atlas_route_malformed",
+                format!(
+                    "route `{route_id}` (atlas_route of model `{}`) has {}; model-atlas exports both on every route, so the record is malformed and no default is applied",
+                    model.id,
+                    problems.join(" and ")
+                ),
+            )),
+        }
+    }
+    if issues.is_empty() {
+        Ok(facts)
+    } else {
+        Err(issues)
     }
 }

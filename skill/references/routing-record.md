@@ -103,6 +103,19 @@ Stage 0 reads `mister-clean.decision-evidence/1` (`tier-drop route --decision-ev
 
 A `specialized-slm` route whose `stage0` shows `system_one` excluded before the assigned tier, with `system_1_exclusion` null or empty, is refused (`system_1_exclusion_missing`). `tier-drop ledger verify` covers `routes.jsonl` like every other ledger file.
 
+## Freshness (`route_record/3`, `routing_decision/4`)
+
+When `tier-drop route` or `tier-drop decide` is given `--atlas-export` or `--canary-status`, its record carries `freshness` and moves to `tier-drop.route_record/3` or `tier-drop.routing_decision/4`; without them it writes `/1` or `/2` and `/3` exactly as before. Readers accept every older version, and refuse a `freshness` block on an older version or a newer version without one.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `freshness.now` | RFC 3339 UTC timestamp | The instant staleness was judged at: the command's clock, or `--now` (which accepts only `YYYY-MM-DDTHH:MM:SS[.fraction]Z`). A route record's `decided_at` is the same instant. |
+| `freshness.stale` | array | `{ model_id, route_id, last_verified, freshness_days, age_days }` for each model whose route is stale; `age_days` is the UTC date of `now` minus `last_verified`. |
+| `freshness.unknown` | array | `{ model_id, route_id, reason }`: `no_atlas_route` (route_id null) or `route_fact_missing`. |
+| `freshness.quarantined` | array | `{ route_key, provider_id, wire_id, question_id, route_id, model_ids, reason }` for every quarantined row of the canary status, never dropped; `route_id` is null when no export route joins, and `model_ids` lists the registry models whose `atlas_route` names it. |
+
+Routing commands also refuse altered or misbound evidence: an attempt, disqualification or route record in the ledger whose `record_sha256` does not recompute is refused with `record_sha256_mismatch`, naming `file:line`, the record id and both digests; a disqualification of the task's family whose `registry_as_of` is later than the registry's `as_of` is refused with `disqualification_misbound`, naming both values.
+
 ## Derived ids and times
 
 Task and attempt ids are yours to supply; `tier-drop` generates ULID-shaped ids (26 characters, Crockford base32) only when you omit them. The other ids are derived from content, so the same evidence always gives the same id:

@@ -17,7 +17,8 @@ mod tools;
 #[cfg(test)]
 mod build_pin;
 
-use worker::{event, Context, Env, Headers, Request, Response, Result};
+use tier_drop_core::UtcInstant;
+use worker::{event, Context, Date, Env, Headers, Request, Response, Result};
 
 use crate::reply::Reply;
 
@@ -52,9 +53,13 @@ pub async fn handle(mut req: Request, _env: Env) -> Result<Response> {
         };
         match mcp::preflight(&meta) {
             Some(refusal) => refusal,
-            None => match req.bytes().await {
-                Ok(bytes) => mcp::handle_body(&bytes),
-                Err(_) => mcp::parse_error(),
+            None => match (
+                req.bytes().await,
+                UtcInstant::from_unix_seconds(Date::now().as_millis() / 1000),
+            ) {
+                (Ok(bytes), Ok(now)) => mcp::handle_body(&bytes, now),
+                (Err(_), _) => mcp::parse_error(),
+                (Ok(_), Err(why)) => reply::Reply::json(500, &serde_json::json!({ "error": why })),
             },
         }
     } else {

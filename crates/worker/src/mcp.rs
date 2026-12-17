@@ -9,6 +9,7 @@ use serde_json::{json, Map, Value};
 use crate::assets::{SERVER_NAME, VERSION};
 use crate::reply::Reply;
 use crate::tools;
+use tier_drop_core::UtcInstant;
 
 /// The stateless protocol version, sent per request in `params._meta`.
 pub const STATELESS_VERSION: &str = "2026-07-28";
@@ -112,7 +113,7 @@ pub fn parse_error() -> Reply {
 }
 
 /// The body after `preflight`: size cap, UTF-8, JSON, then the JSON-RPC switch.
-pub fn handle_body(bytes: &[u8]) -> Reply {
+pub fn handle_body(bytes: &[u8], now: UtcInstant) -> Reply {
     if bytes.len() > MAX_BODY {
         return too_large();
     }
@@ -120,7 +121,7 @@ pub fn handle_body(bytes: &[u8]) -> Reply {
         return parse_error();
     };
     match serde_json::from_str::<Value>(text) {
-        Ok(v) => rpc(v),
+        Ok(v) => rpc(v, now),
         Err(_) => parse_error(),
     }
 }
@@ -138,7 +139,7 @@ fn is_valid_id(id: &Value) -> bool {
 }
 
 /// The JSON-RPC method switch over one parsed message.
-pub fn rpc(body: Value) -> Reply {
+pub fn rpc(body: Value, now: UtcInstant) -> Reply {
     if body.is_array() {
         return Reply::json(
             400,
@@ -258,7 +259,7 @@ pub fn rpc(body: Value) -> Reply {
             // reference's merged `ok: true`, so records (the example registry, plans, decisions)
             // can be passed back as inputs that deny unknown fields. Failures are
             // `{ ok: false, error: { code, message } }`.
-            let (structured, is_error) = match tools::call(name, args) {
+            let (structured, is_error) = match tools::call(name, args, now) {
                 Ok(v) => (v, false),
                 Err(e) => (
                     json!({ "ok": false, "error": { "code": e.code, "message": e.message } }),
@@ -301,7 +302,7 @@ mod tests {
     }
 
     fn call(body: Value) -> Reply {
-        rpc(body)
+        rpc(body, crate::tools::tests::now())
     }
 
     #[test]
@@ -335,13 +336,19 @@ mod tests {
 
     #[test]
     fn body_codes() {
-        assert_eq!(handle_body(&vec![b' '; MAX_BODY + 1]).status, 413);
-        assert_eq!(handle_body(b"{nope").status, 400);
         assert_eq!(
-            handle_body(&[0xff, 0xfe]).json_body()["error"]["code"],
+            handle_body(&vec![b' '; MAX_BODY + 1], crate::tools::tests::now()).status,
+            413
+        );
+        assert_eq!(
+            handle_body(b"{nope", crate::tools::tests::now()).status,
+            400
+        );
+        assert_eq!(
+            handle_body(&[0xff, 0xfe], crate::tools::tests::now()).json_body()["error"]["code"],
             -32700
         );
-        let r = handle_body(b"[]");
+        let r = handle_body(b"[]", crate::tools::tests::now());
         assert_eq!(r.status, 400);
         assert_eq!(r.json_body()["error"]["code"], -32600);
         assert_eq!(r.header("Cache-Control"), Some("no-store"));

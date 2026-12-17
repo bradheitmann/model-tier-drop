@@ -1,5 +1,5 @@
 {
-  "schema_version": "tier-drop.policy/3",
+  "schema_version": "tier-drop.policy/4",
   "tailored_first": true,
   "required_floors": ["quality", "accuracy", "completeness"],
   "quality_band": 0.02,
@@ -25,5 +25,6 @@
     "min_accuracy_lower": "0.8",
     "min_coverage": "0.9",
     "question_for_family": {}
-  }
+  },
+  "freshness": { "reject_stale": false }
 }

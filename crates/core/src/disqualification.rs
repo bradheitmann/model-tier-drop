@@ -9,7 +9,7 @@ use crate::eval::EvalSplit;
 use crate::plan::{fitting_models, structural_skip, tier_offer, SkipReason};
 use crate::policy::{Confidence, Policy};
 use crate::qos::{qos_gate, ExclusionReason};
-use crate::registry::Registry;
+use crate::registry::{Issue, Registry};
 use crate::task::Task;
 use crate::tier::Tier;
 
@@ -142,6 +142,29 @@ impl Disqualification {
         self.family == family && self.registry_as_of.as_str() >= registry_as_of_now
     }
 
+    pub fn binding_issues(&self, task: &Task, registry: &Registry) -> Vec<Issue> {
+        let mut issues = Vec::new();
+        if self.family != task.family {
+            issues.push(Issue {
+                code: "disqualification_misbound".to_string(),
+                message: format!(
+                    "disqualification {} has family `{}`; the task {} it is used with has family `{}`",
+                    self.disqualification_id, self.family, task.task_id, task.family
+                ),
+            });
+        }
+        if self.registry_as_of != registry.as_of {
+            issues.push(Issue {
+                code: "disqualification_misbound".to_string(),
+                message: format!(
+                    "disqualification {} has registry_as_of `{}`; the registry it is used with has as_of `{}`",
+                    self.disqualification_id, self.registry_as_of, registry.as_of
+                ),
+            });
+        }
+        issues
+    }
+
     fn sealed(mut self) -> Self {
         self.record_sha256 = seal(&self);
         self
@@ -243,6 +266,18 @@ pub fn assess_disqualification(
         }
         .sealed(),
     )
+}
+
+pub fn misbound_disqualifications(
+    disqualifications: &[Disqualification],
+    task: &Task,
+    registry: &Registry,
+) -> Vec<Issue> {
+    disqualifications
+        .iter()
+        .filter(|d| d.family == task.family && d.registry_as_of > registry.as_of)
+        .flat_map(|d| d.binding_issues(task, registry))
+        .collect()
 }
 
 /// A disqualification for a tier that is structurally unusable for the task's family

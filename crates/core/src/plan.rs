@@ -19,6 +19,7 @@ use crate::registry::{Locality, Model, Registry};
 use crate::route::TierStatus;
 use crate::task::Task;
 use crate::tier::Tier;
+use crate::utc::UtcInstant;
 
 /// Why a tier was passed over without being tried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -372,6 +373,7 @@ pub fn plan_next(
     disqualifications: &[Disqualification],
     attempts: &[Attempt],
     policy: &Policy,
+    _now: UtcInstant,
 ) -> Plan {
     let gate = qos_gate(registry, task, policy);
     let tried: Vec<&Candidate> = attempts
@@ -460,7 +462,7 @@ mod tests {
     use crate::disqualification::DisqualificationReason;
     use crate::disqualification::DISQUALIFICATION_SCHEMA_VERSION;
     use crate::registry::Cost;
-    use crate::testutil::{attempt, bad, single, task_classify, task_generate, task_invoice};
+    use crate::testutil::{attempt, bad, now, single, task_classify, task_generate, task_invoice};
 
     fn dq(family: &str, tier: Tier, as_of: &str, id: &str) -> Disqualification {
         Disqualification {
@@ -499,6 +501,7 @@ mod tests {
             &[],
             &[],
             &Policy::default(),
+            now(),
         );
         let (tier, cands, skipped, _) = try_parts(&p);
         assert_eq!(tier, Tier::SystemOne);
@@ -518,6 +521,7 @@ mod tests {
             &[],
             &[],
             &Policy::default(),
+            now(),
         );
         let (tier, cands, skipped, _) = try_parts(&p);
         assert_eq!(tier, Tier::CheapGeneralist);
@@ -554,7 +558,7 @@ mod tests {
                 Tier::Frontier
             ]
         );
-        let plan = plan_next(&t, &r, &[], &[], &p);
+        let plan = plan_next(&t, &r, &[], &[], &p, now());
         let (tier, cands, skipped, _) = try_parts(&plan);
         // tailored is on the ladder here, so it is not reported as skipped
         assert!(skipped.is_empty());
@@ -572,14 +576,14 @@ mod tests {
         // a non-default rate shows the cascade takes it from the policy
         let mut policy = Policy::default();
         policy.cascade.audit_sample_rate = 0.37;
-        let first = plan_next(&t, &r, &[], &[], &policy);
+        let first = plan_next(&t, &r, &[], &[], &policy, now());
         let (_, singles, _, _) = try_parts(&first);
         let attempts: Vec<Attempt> = singles
             .iter()
             .enumerate()
             .map(|(i, c)| attempt(&t, &format!("a{i}"), c.clone(), Outcome::Answered, bad()))
             .collect();
-        let next = plan_next(&t, &r, &[], &attempts, &policy);
+        let next = plan_next(&t, &r, &[], &attempts, &policy, now());
         let (tier, cands, _, detail) = try_parts(&next);
         assert_eq!(tier, Tier::CheapGeneralist);
         assert!(detail.contains("compositions"));
@@ -637,7 +641,7 @@ mod tests {
         let mut attempts = Vec::new();
         // round 1 tries the six singles, round 2 the three compositions
         for _ in 0..2 {
-            let p = plan_next(&t, &r, &[], &attempts, &policy);
+            let p = plan_next(&t, &r, &[], &attempts, &policy, now());
             let cands = try_parts(&p).1.clone();
             assert!(!cands.is_empty());
             for c in cands {
@@ -645,7 +649,7 @@ mod tests {
                 attempts.push(attempt(&t, &id, c, Outcome::Failed, &[]));
             }
         }
-        let p = plan_next(&t, &r, &[], &attempts, &policy);
+        let p = plan_next(&t, &r, &[], &attempts, &policy, now());
         let (tier, cands, _, detail) = try_parts(&p);
         assert_eq!(tier, Tier::CheapGeneralist);
         assert!(cands.is_empty());
@@ -667,7 +671,7 @@ mod tests {
                 )
             })
             .collect();
-        let p = plan_next(&t, &r, &dqs, &[], &Policy::default());
+        let p = plan_next(&t, &r, &dqs, &[], &Policy::default(), now());
         match p {
             Plan::Exhausted { skipped } => {
                 let reasons: Vec<(Tier, SkipReason)> =
@@ -700,7 +704,7 @@ mod tests {
             .unwrap()
             .p95_latency_ms = 9000;
         let t = task_classify();
-        let p = plan_next(&t, &r, &[], &[], &Policy::default());
+        let p = plan_next(&t, &r, &[], &[], &Policy::default(), now());
         let (tier, _, skipped, _) = try_parts(&p);
         assert_eq!(tier, Tier::CheapGeneralist);
         assert_eq!(skipped[0].tier, Tier::SystemOne);
@@ -717,7 +721,14 @@ mod tests {
         // the caller owns the clock and drops expired records; whatever it passes in counts
         let mut d = dq(&t.family, Tier::SystemOne, "2026-10-19", "dq-expiring");
         d.expires_at = Some("2026-01-01T00:00:00Z".into());
-        let p = plan_next(&t, &r, std::slice::from_ref(&d), &[], &Policy::default());
+        let p = plan_next(
+            &t,
+            &r,
+            std::slice::from_ref(&d),
+            &[],
+            &Policy::default(),
+            now(),
+        );
         let (tier, _, skipped, _) = try_parts(&p);
         assert_eq!(tier, Tier::CheapGeneralist);
         assert_eq!(skipped[0].tier, Tier::SystemOne);
@@ -736,18 +747,19 @@ mod tests {
             std::slice::from_ref(&stale),
             &[],
             &Policy::default(),
+            now(),
         );
         assert_eq!(try_parts(&p).0, Tier::SystemOne);
         let mut current = stale.clone();
         current.registry_as_of = "2026-10-19".into();
-        let p = plan_next(&t, &r, &[current.clone()], &[], &Policy::default());
+        let p = plan_next(&t, &r, &[current.clone()], &[], &Policy::default(), now());
         let (tier, _, skipped, _) = try_parts(&p);
         assert_eq!(tier, Tier::CheapGeneralist);
         assert_eq!(skipped[0].reason, SkipReason::Disqualified);
         // another family's disqualification does not apply
         let mut other = current;
         other.family = "other.family".into();
-        let p = plan_next(&t, &r, &[other], &[], &Policy::default());
+        let p = plan_next(&t, &r, &[other], &[], &Policy::default(), now());
         assert_eq!(try_parts(&p).0, Tier::SystemOne);
     }
 
@@ -781,7 +793,7 @@ mod tests {
     #[test]
     fn plan_open_weight_offered_before_cheaper_closed_weight_in_tier4() {
         let (r, t, dqs) = frontier_setup();
-        let p = plan_next(&t, &r, &dqs, &[], &Policy::default());
+        let p = plan_next(&t, &r, &dqs, &[], &Policy::default(), now());
         assert_eq!(try_parts(&p).0, Tier::Frontier);
         let ids = first_ids(&p);
         assert!(
@@ -807,7 +819,7 @@ mod tests {
             prefer_local: false,
             ..Policy::default()
         };
-        let p = plan_next(&t, &r, &dqs, &[], &policy);
+        let p = plan_next(&t, &r, &dqs, &[], &policy, now());
         let ids = first_ids(&p);
         assert_eq!(ids[0], "gpt-6.1-sol");
         assert!(pos(&ids, "gpt-6.1-sol") < pos(&ids, "glm-5.3"));
@@ -830,7 +842,7 @@ mod tests {
         for id in ["qwen-3.8-27b", "glm-5.3-flash", "deepseek-4.1-flash"] {
             assert!(r.model(id).unwrap().open_weight);
         }
-        let p = plan_next(&t, &r, &[], &[], &Policy::default());
+        let p = plan_next(&t, &r, &[], &[], &Policy::default(), now());
         let ids = first_ids(&p);
         assert_eq!(ids[0], "qwen-3.8-27b");
         assert_eq!(ids[1], "qwen-3.8-27b");
@@ -838,7 +850,7 @@ mod tests {
             prefer_local: false,
             ..Policy::default()
         };
-        let p = plan_next(&t, &r, &[], &[], &policy);
+        let p = plan_next(&t, &r, &[], &[], &policy, now());
         let ids = first_ids(&p);
         assert_eq!(ids[0], "glm-5.3-flash");
         assert_eq!(ids.last().map(String::as_str), Some("qwen-3.8-27b"));

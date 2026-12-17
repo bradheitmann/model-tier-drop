@@ -5,8 +5,9 @@ use crate::attempt::Attempt;
 use crate::candidate::Candidate;
 use crate::canonical::{accepted_schema_version, seal};
 use crate::decision_evidence::{assess, ConsideredAggregate, DecisionEvidence, Unqualified};
-use crate::disqualification::Disqualification;
+use crate::disqualification::{misbound_disqualifications, Disqualification};
 use crate::execution_tier::ExecutionTier;
+use crate::freshness::{self, RouteFacts, RouteFreshness};
 use crate::money::declared;
 use crate::plan::{
     ladder, plan_next, tier_status, tiers_considered, Plan, SkipReason, SkippedTier,
@@ -16,11 +17,13 @@ use crate::qos::qos_gate;
 use crate::registry::{Issue, Model, Registry};
 use crate::task::Task;
 use crate::tier::Tier;
+use crate::utc::UtcInstant;
 
 pub const ROUTE_V1: &str = "tier-drop.route/1";
 pub const ROUTE_SCHEMA_VERSION: &str = ROUTE_V1;
 pub const ROUTE_RECORD_V1: &str = "tier-drop.route_record/1";
 pub const ROUTE_RECORD_V2: &str = "tier-drop.route_record/2";
+pub const ROUTE_RECORD_V3: &str = "tier-drop.route_record/3";
 pub const ROUTE_RECORD_SCHEMA_VERSION: &str = ROUTE_RECORD_V1;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
@@ -414,9 +417,7 @@ fn system_one_outcome(
     if evidence.unqualified.is_empty() || matches!(status, TierStatus::Excluded { .. }) {
         return Stage0Outcome::Tier(status);
     }
-    let mut kept = registry.clone();
-    kept.models
-        .retain(|m| !evidence.unqualified.iter().any(|u| u.model_id == m.id));
+    let kept = without_unqualified(registry, &evidence.unqualified);
     let detail = evidence
         .unqualified
         .iter()
@@ -450,6 +451,13 @@ pub struct RouteDecision {
     pub stage0: Vec<Stage0Entry>,
     pub triggers: Vec<Trigger>,
     pub decision_evidence: Option<DecisionEvidenceReport>,
+    pub freshness: Option<RouteFreshness>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RouteEvidence<'a> {
+    pub decision_evidence: Option<&'a DecisionEvidence>,
+    pub routes: Option<&'a RouteFacts>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -519,7 +527,10 @@ impl RouteInputs {
 fn accepted_route_record_version<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<String, D::Error> {
-    accepted_schema_version(deserializer, &[ROUTE_RECORD_V1, ROUTE_RECORD_V2])
+    accepted_schema_version(
+        deserializer,
+        &[ROUTE_RECORD_V1, ROUTE_RECORD_V2, ROUTE_RECORD_V3],
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, JsonSchema)]
@@ -536,6 +547,8 @@ pub struct RouteRecord {
     pub triggers: Vec<Trigger>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub decision_evidence: Option<Vec<ConsideredAggregate>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub freshness: Option<RouteFreshness>,
     pub inputs: RouteInputs,
     pub inputs_sha256: String,
     pub decided_at: String,
@@ -558,6 +571,8 @@ struct RouteRecordFile {
     triggers: Vec<Trigger>,
     #[serde(default)]
     decision_evidence: Option<Vec<ConsideredAggregate>>,
+    #[serde(default)]
+    freshness: Option<RouteFreshness>,
     inputs: RouteInputs,
     inputs_sha256: String,
     decided_at: String,
@@ -589,6 +604,25 @@ impl TryFrom<RouteRecordFile> for RouteRecord {
                 "a {ROUTE_RECORD_V2} record requires decision_evidence and inputs.decision_evidence_sha256 (a sha256 or null); a {ROUTE_RECORD_V1} record carries neither"
             ));
         }
+        if version == ROUTE_RECORD_V3 && carried.len() == 1 {
+            return Err(format!(
+                "a {ROUTE_RECORD_V3} record carries decision_evidence and inputs.decision_evidence_sha256 together or neither; it carries only {}",
+                carried.join("")
+            ));
+        }
+        match (version, f.freshness.is_some()) {
+            (ROUTE_RECORD_V3, false) => {
+                return Err(format!(
+                    "a {ROUTE_RECORD_V3} record requires freshness; an older record carries none"
+                ))
+            }
+            (ROUTE_RECORD_V1 | ROUTE_RECORD_V2, true) => {
+                return Err(format!(
+                    "a {version} record cannot carry freshness; it belongs to {ROUTE_RECORD_V3}"
+                ))
+            }
+            _ => {}
+        }
         Ok(RouteRecord {
             schema_version: f.schema_version,
             route_id: f.route_id,
@@ -600,6 +634,7 @@ impl TryFrom<RouteRecordFile> for RouteRecord {
             stage0: f.stage0,
             triggers: f.triggers,
             decision_evidence: f.decision_evidence,
+            freshness: f.freshness,
             inputs: f.inputs,
             inputs_sha256: f.inputs_sha256,
             decided_at: f.decided_at,
@@ -626,9 +661,10 @@ impl RouteRecord {
             .decision_evidence
             .as_ref()
             .map(|report| report.sha256.clone());
-        let schema_version = match decision.decision_evidence {
-            Some(_) => ROUTE_RECORD_V2,
-            None => ROUTE_RECORD_V1,
+        let schema_version = match (&decision.freshness, &decision.decision_evidence) {
+            (Some(_), _) => ROUTE_RECORD_V3,
+            (None, Some(_)) => ROUTE_RECORD_V2,
+            (None, None) => ROUTE_RECORD_V1,
         };
         let inputs_sha256 = inputs.sha256();
         let mut record = RouteRecord {
@@ -645,6 +681,7 @@ impl RouteRecord {
                 .decision_evidence
                 .as_ref()
                 .map(|report| report.considered.clone()),
+            freshness: decision.freshness.clone(),
             inputs,
             inputs_sha256,
             decided_at: decided_at.to_string(),
@@ -883,18 +920,45 @@ fn finish(
         stage0,
         triggers,
         decision_evidence: None,
+        freshness: None,
     }))
 }
 
 impl RouteOutcome {
-    fn with_decision_evidence(self, report: Option<DecisionEvidenceReport>) -> RouteOutcome {
+    fn with_reports(
+        self,
+        report: Option<DecisionEvidenceReport>,
+        freshness: Option<RouteFreshness>,
+    ) -> RouteOutcome {
         match self {
             RouteOutcome::Routed(mut decision) => {
                 decision.decision_evidence = report;
+                decision.freshness = freshness;
                 RouteOutcome::Routed(decision)
             }
             refused @ RouteOutcome::Refused { .. } => refused,
         }
+    }
+}
+
+fn without_unqualified(registry: &Registry, unqualified: &[Unqualified]) -> Registry {
+    let mut kept = registry.clone();
+    kept.models
+        .retain(|m| !unqualified.iter().any(|u| u.model_id == m.id));
+    kept
+}
+
+fn evidence_excluded(entry: &Stage0Entry) -> bool {
+    matches!(
+        entry.reason.cause(),
+        Some(ExclusionCause::DecisionEvidence(_))
+    )
+}
+
+fn refused(issues: Vec<Issue>) -> RouteOutcome {
+    RouteOutcome::Refused {
+        issues,
+        skipped: Vec::new(),
     }
 }
 
@@ -904,8 +968,17 @@ pub fn route(
     disqualifications: &[Disqualification],
     attempts: &[Attempt],
     policy: &Policy,
+    now: UtcInstant,
 ) -> RouteOutcome {
-    route_with_decision_evidence(task, registry, disqualifications, attempts, policy, None)
+    route_with_evidence(
+        task,
+        registry,
+        disqualifications,
+        attempts,
+        policy,
+        RouteEvidence::default(),
+        now,
+    )
 }
 
 pub fn route_with_decision_evidence(
@@ -915,14 +988,50 @@ pub fn route_with_decision_evidence(
     attempts: &[Attempt],
     policy: &Policy,
     decision_evidence: Option<&DecisionEvidence>,
+    now: UtcInstant,
 ) -> RouteOutcome {
+    route_with_evidence(
+        task,
+        registry,
+        disqualifications,
+        attempts,
+        policy,
+        RouteEvidence {
+            decision_evidence,
+            routes: None,
+        },
+        now,
+    )
+}
+
+pub fn route_with_evidence(
+    task: &Task,
+    registry: &Registry,
+    disqualifications: &[Disqualification],
+    attempts: &[Attempt],
+    policy: &Policy,
+    supplied: RouteEvidence<'_>,
+    now: UtcInstant,
+) -> RouteOutcome {
+    let misbound = misbound_disqualifications(disqualifications, task, registry);
+    if !misbound.is_empty() {
+        return refused(misbound);
+    }
+    let freshness = match supplied
+        .routes
+        .map(|facts| freshness::assess(registry, facts, policy, now))
+        .transpose()
+    {
+        Ok(freshness) => freshness,
+        Err(issues) => return refused(issues),
+    };
     let gate = qos_gate(registry, task, policy);
     let tried: Vec<&Candidate> = attempts
         .iter()
         .filter(|a| a.task_id == task.task_id)
         .map(|a| &a.candidate)
         .collect();
-    let evidence = evidence_gate(task, registry, policy, decision_evidence);
+    let evidence = evidence_gate(task, registry, policy, supplied.decision_evidence);
     let report = evidence.as_ref().map(|e| e.report.clone());
     let considered = tiers_considered(&ladder(task, registry, policy));
     let pre_llm: Vec<(Tier, AssignedTier, Trigger, Trigger)> = considered
@@ -975,14 +1084,33 @@ pub fn route_with_decision_evidence(
             vec![trigger],
             proof,
         )
-        .with_decision_evidence(report);
+        .with_reports(report, freshness);
     }
-    if let Plan::Exhausted { skipped } =
-        plan_next(task, registry, disqualifications, attempts, policy)
-    {
+    let kept = match &evidence {
+        Some(gate) if stage0.iter().any(evidence_excluded) => {
+            Some(without_unqualified(registry, &gate.unqualified))
+        }
+        Some(_) | None => None,
+    };
+    if let Plan::Exhausted { skipped } = plan_next(
+        task,
+        kept.as_ref().unwrap_or(registry),
+        disqualifications,
+        attempts,
+        policy,
+        now,
+    ) {
         let detail = skipped
             .iter()
-            .map(|s| format!("{}: {}: {}", s.tier.as_str(), s.reason.as_str(), s.detail))
+            .map(|s| {
+                stage0
+                    .iter()
+                    .filter(|e| e.tier == s.tier && evidence_excluded(e))
+                    .find_map(Stage0Entry::proof)
+                    .unwrap_or_else(|| {
+                        format!("{}: {}: {}", s.tier.as_str(), s.reason.as_str(), s.detail)
+                    })
+            })
             .collect::<Vec<_>>()
             .join("; ");
         return RouteOutcome::Refused {
@@ -1006,7 +1134,7 @@ pub fn route_with_decision_evidence(
         vec![Trigger::PreLlmTiersExcluded, Trigger::NoStage1Inputs],
         proof,
     )
-    .with_decision_evidence(report)
+    .with_reports(report, freshness)
 }
 
 fn ascii_escaped(text: &str) -> String {

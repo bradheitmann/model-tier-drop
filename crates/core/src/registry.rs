@@ -171,14 +171,43 @@ pub struct Model {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub atlas_ref: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub atlas_route: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub execution_tier: Option<ExecutionTier>,
     #[serde(default, skip_serializing_if = "ModelKind::is_model")]
     pub kind: ModelKind,
+    #[serde(skip)]
+    #[schemars(skip)]
+    kind_declared: bool,
     /// Free text.
     pub notes: String,
 }
 
 impl Model {
+    pub fn atlas_route_id(&self) -> Option<&str> {
+        self.atlas_route
+            .as_deref()
+            .and_then(|r| r.strip_prefix("model-atlas:"))
+            .and_then(|rest| rest.split_once('@'))
+            .map(|(route, _)| route)
+    }
+
+    pub fn atlas_route_export_version(&self) -> Option<&str> {
+        self.atlas_route
+            .as_deref()
+            .and_then(|r| r.strip_prefix("model-atlas:"))
+            .and_then(|rest| rest.split_once('@'))
+            .map(|(_, version)| version)
+    }
+
+    pub fn atlas_ref_card(&self) -> Option<&str> {
+        self.atlas_ref
+            .as_deref()
+            .and_then(|r| r.strip_prefix("model-atlas:"))
+            .and_then(|rest| rest.split_once('@'))
+            .map(|(card, _)| card)
+    }
+
     pub fn effective_execution_tier(&self) -> ExecutionTier {
         self.execution_tier
             .unwrap_or_else(|| ExecutionTier::default_for(self.tier))
@@ -263,19 +292,33 @@ struct RegistryWire {
     #[serde(default)]
     notes: Option<String>,
     deployments: Vec<Deployment>,
-    models: Vec<Model>,
+    models: Vec<serde_json::Value>,
     embeddings: Vec<EmbeddingModel>,
 }
 
 impl<'de> Deserialize<'de> for Registry {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Registry, D::Error> {
         let wire = RegistryWire::deserialize(deserializer)?;
+        let models = wire
+            .models
+            .into_iter()
+            .enumerate()
+            .map(|(index, value)| {
+                let kind_declared = value.get("kind").is_some();
+                serde_json::from_value::<Model>(value)
+                    .map(|model| Model {
+                        kind_declared,
+                        ..model
+                    })
+                    .map_err(|e| serde::de::Error::custom(format!("models[{index}]: {e}")))
+            })
+            .collect::<Result<Vec<Model>, D::Error>>()?;
         let mut registry = Registry {
             schema_version: wire.schema_version,
             as_of: wire.as_of,
             notes: wire.notes,
             deployments: wire.deployments,
-            models: wire.models,
+            models,
             embeddings: wire.embeddings,
         };
         if registry.schema_version == REGISTRY_V1 {
@@ -364,6 +407,17 @@ fn is_atlas_ref(s: &str) -> bool {
         .is_some_and(|(card, version)| is_card_slug(card) && is_export_version(version))
 }
 
+fn is_atlas_route(s: &str) -> bool {
+    s.strip_prefix("model-atlas:")
+        .and_then(|rest| rest.split_once('@'))
+        .is_some_and(|(route, version)| {
+            route
+                .strip_prefix("route.")
+                .is_some_and(|rest| is_card_slug(rest) && rest.contains('.'))
+                && is_export_version(version)
+        })
+}
+
 fn is_date(s: &str) -> bool {
     let b = s.as_bytes();
     b.len() == 10
@@ -416,11 +470,21 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
             ),
         ));
     }
-    if before_v3 && registry.models.iter().any(Model::is_deterministic_tool) {
+    if before_v3 && registry.models.iter().any(|m| m.kind_declared) {
         issues.push(issue(
             "kind_requires_registry_v3",
             format!(
                 "a {} registry cannot carry `kind`; it is accepted only in {}",
+                registry.schema_version,
+                EXECUTION_FIELD_VERSIONS.join(", ")
+            ),
+        ));
+    }
+    if before_v3 && registry.models.iter().any(|m| m.atlas_route.is_some()) {
+        issues.push(issue(
+            "atlas_route_requires_registry_v3",
+            format!(
+                "a {} registry cannot carry `atlas_route`; it is accepted only in {}",
                 registry.schema_version,
                 EXECUTION_FIELD_VERSIONS.join(", ")
             ),
@@ -464,6 +528,17 @@ pub fn validate_registry(registry: &Registry) -> Vec<Issue> {
                     "atlas_ref_malformed",
                     format!(
                         "model `{}` has atlas_ref `{reference}`; expected model-atlas:<card>@<YYYY.MM.DD-N> with a lower-case card id",
+                        m.id
+                    ),
+                ));
+            }
+        }
+        if let Some(reference) = &m.atlas_route {
+            if !is_atlas_route(reference) {
+                issues.push(issue(
+                    "atlas_route_malformed",
+                    format!(
+                        "model `{}` has atlas_route `{reference}`; expected model-atlas:<route id>@<YYYY.MM.DD-N> with the route id copied from the export",
                         m.id
                     ),
                 ));
