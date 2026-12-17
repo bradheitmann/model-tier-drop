@@ -310,7 +310,7 @@ fn ledger_verify_names_the_tampered_attempt_line() {
 }
 
 #[test]
-fn schemas_lists_eleven_and_names_routing_decision() {
+fn schemas_lists_thirteen_and_names_routing_decision() {
     let tmp = TempDir::new("schemas");
     let dir = tmp.path();
     let one = run(dir, &["schemas", "routing_decision"], None);
@@ -339,11 +339,13 @@ fn schemas_lists_eleven_and_names_routing_decision() {
             "plan",
             "policy",
             "registry",
+            "route",
+            "route_record",
             "routing_decision",
             "task"
         ]
     );
-    assert_eq!(keys.len(), 11);
+    assert_eq!(keys.len(), 13);
     assert_eq!(code(&run(dir, &["schemas", "nope"], None)), 2);
 }
 
@@ -1270,4 +1272,203 @@ fn published_disqualification_v2_digests_recompute_and_the_line_round_trips() {
         canonical_line(&serde_json::to_value(&typed).unwrap()),
         bytes
     );
+}
+
+const ROUTE_PROMPT_KEYS: [&str; 7] = [
+    "\"schema_version\":",
+    "\"stage\":",
+    "\"assigned_tier\":",
+    "\"requires_approval\":",
+    "\"tier_drop_proof\":",
+    "\"handoff_context\":",
+    "\"triggers\":",
+];
+
+fn write_route_tasks(dir: &Path) {
+    let task = |id: &str, family: &str, shape: &str| {
+        serde_json::json!({
+            "task_id": id,
+            "family": family,
+            "shape": shape,
+            "input_sha256": "0".repeat(64),
+            "rights": { "process": true, "train": true, "send_remote": true, "export": true },
+            "floors": [
+                { "metric": "quality", "min": 0.9 },
+                { "metric": "accuracy", "min": 0.9 },
+                { "metric": "completeness", "min": 0.9 }
+            ],
+            "qos": { "availability_min": 0.99, "p95_latency_max_ms": 8000, "error_rate_max": 0.02 },
+            "review": "strict",
+            "metadata": {},
+            "created_at": "2026-10-19T10:00:00Z"
+        })
+        .to_string()
+    };
+    std::fs::write(
+        dir.join("classify.json"),
+        task("t-classify", "ticket.priority", "classify"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("generate.json"),
+        task("t-generate", "release_notes.draft", "generate"),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("invoice.json"),
+        task("t-invoice", "invoice.total_extract", "extract"),
+    )
+    .unwrap();
+}
+
+fn route_cmd<'a>(task: &'a str, ledger: Option<&'a str>) -> Vec<&'a str> {
+    let mut args = vec!["route", "--task", task, "--registry", "registry.json"];
+    if let Some(l) = ledger {
+        args.extend(["--ledger", l]);
+    }
+    args
+}
+
+#[test]
+fn route_prints_only_the_emitted_object_and_appends_the_record() {
+    let tmp = TempDir::new("route");
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    let dry = run(dir, &route_cmd("generate.json", None), None);
+    assert_eq!(code(&dry), 0, "{}", String::from_utf8_lossy(&dry.stdout));
+    assert!(!dir.join("ledger").exists());
+    let o = run(dir, &route_cmd("generate.json", Some("ledger")), None);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let text = String::from_utf8(o.stdout.clone()).unwrap();
+    assert!(text.is_ascii());
+    let positions: Vec<usize> = ROUTE_PROMPT_KEYS
+        .iter()
+        .map(|k| text.find(k).unwrap_or_else(|| panic!("{k} missing: {text}")))
+        .collect();
+    assert!(positions.windows(2).all(|w| w[0] < w[1]), "{text}");
+    let printed = stdout_json(&o);
+    assert_eq!(printed.as_object().unwrap().len(), 7);
+    assert_eq!(printed["stage"], "dispatch_to_outrider");
+    assert_eq!(printed["assigned_tier"], "outrider-scout");
+    assert_eq!(printed, stdout_json(&dry));
+    let stored = lines(&dir.join("ledger/routes.jsonl"));
+    assert_eq!(stored.len(), 1);
+    let rec: Value = serde_json::from_str(&stored[0]).unwrap();
+    assert_eq!(rec["schema_version"], "tier-drop.route_record/1");
+    assert_eq!(rec["route"], printed);
+    assert_eq!(rec["task_id"], "t-generate");
+    assert_eq!(rec["family"], "release_notes.draft");
+    let inputs_sha256 = tier_drop_core::sha256_hex(tier_drop_core::canonical_json(&rec["inputs"]).as_bytes());
+    assert_eq!(rec["inputs_sha256"], inputs_sha256.as_str());
+    assert_eq!(rec["route_id"], format!("rt-{}", &inputs_sha256[..16]).as_str());
+    let mut unsealed = rec.clone();
+    unsealed.as_object_mut().unwrap().remove("record_sha256");
+    assert_eq!(
+        rec["record_sha256"],
+        tier_drop_core::sha256_hex(tier_drop_core::canonical_json(&unsealed).as_bytes()).as_str()
+    );
+    assert_eq!(canonical_line(&rec), format!("{}\n", stored[0]));
+    let decided_at = rec["decided_at"].as_str().unwrap();
+    assert_eq!(decided_at.len(), 20);
+    assert!(decided_at.ends_with('Z'));
+    let show = run(dir, &["ledger", "show", "--ledger", "ledger", "--kind", "routes"], None);
+    assert_eq!(code(&show), 0);
+    assert_eq!(stdout_json(&show)["routes"][0], rec);
+    let verify = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
+    assert_eq!(code(&verify), 0);
+    assert!(stdout_json(&verify)["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|f| f["file"] == "routes.jsonl" && f["lines"] == 1));
+}
+
+#[test]
+fn route_refuses_a_duplicate_route_id_naming_its_line() {
+    let tmp = TempDir::new("route-dup");
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    for t in ["classify.json", "generate.json"] {
+        let o = run(dir, &route_cmd(t, Some("ledger")), None);
+        assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    }
+    let before = std::fs::read(dir.join("ledger/routes.jsonl")).unwrap();
+    let second: Value = serde_json::from_str(&lines(&dir.join("ledger/routes.jsonl"))[1]).unwrap();
+    let again = run(dir, &route_cmd("generate.json", Some("ledger")), None);
+    assert_eq!(code(&again), 1);
+    let out = stdout_json(&again);
+    assert_eq!(out["ok"], false);
+    assert_eq!(out["issues"][0]["code"], "duplicate_route_id");
+    let message = out["issues"][0]["message"].as_str().unwrap();
+    assert!(message.contains("routes.jsonl:2"), "{message}");
+    assert!(message.contains(second["route_id"].as_str().unwrap()), "{message}");
+    assert_eq!(std::fs::read(dir.join("ledger/routes.jsonl")).unwrap(), before);
+}
+
+#[test]
+fn ledger_verify_names_the_tampered_route_line() {
+    let tmp = TempDir::new("route-tamper");
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    for t in ["classify.json", "invoice.json"] {
+        let o = run(dir, &route_cmd(t, Some("ledger")), None);
+        assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    }
+    let path = dir.join("ledger/routes.jsonl");
+    let text = std::fs::read_to_string(&path).unwrap();
+    let tampered = text.replacen("\"assigned_tier\":\"specialized-slm\"", "\"assigned_tier\":\"system-1\"", 1);
+    assert_ne!(tampered, text);
+    std::fs::write(&path, tampered).unwrap();
+    let o = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
+    assert_eq!(code(&o), 1);
+    let report = stdout_json(&o);
+    let ms = report["mismatches"].as_array().unwrap();
+    assert_eq!(ms.len(), 1);
+    assert_eq!(ms[0]["location"], "routes.jsonl:2");
+    assert_eq!(ms[0]["reason"], "record_sha256_mismatch");
+    assert!(String::from_utf8_lossy(&o.stderr).contains("routes.jsonl:2"));
+}
+
+#[test]
+fn route_validate_exits_1_naming_the_missing_proof() {
+    let tmp = TempDir::new("route-validate");
+    let dir = tmp.path();
+    let route = |s1: Value| {
+        serde_json::json!({
+            "schema_version": "tier-drop.route/1",
+            "stage": "pre_dispatch_extreme",
+            "assigned_tier": "flash",
+            "requires_approval": false,
+            "tier_drop_proof": {
+                "system_1_exclusion": s1,
+                "specialized_slm_exclusion": "specialised: no_provisioned_candidates: none"
+            },
+            "handoff_context": null,
+            "triggers": ["exact_change_specified"]
+        })
+        .to_string()
+    };
+    std::fs::write(dir.join("bad.json"), route(Value::Null)).unwrap();
+    std::fs::write(
+        dir.join("good.json"),
+        route(Value::String("system_one: shape_mismatch: code".into())),
+    )
+    .unwrap();
+    let bad = run(dir, &["route", "validate", "--route", "bad.json"], None);
+    assert_eq!(code(&bad), 1);
+    let out = stdout_json(&bad);
+    assert_eq!(out["valid"], false);
+    assert_eq!(out["issues"][0]["code"], "tier_drop_proof_missing");
+    assert!(out["issues"][0]["message"]
+        .as_str()
+        .unwrap()
+        .contains("system_1_exclusion"));
+    let good = run(dir, &["route", "validate", "--route", "good.json"], None);
+    assert_eq!(code(&good), 0, "{}", String::from_utf8_lossy(&good.stdout));
+    assert_eq!(stdout_json(&good)["valid"], true);
+    assert_eq!(code(&run(dir, &["route", "validate"], None)), 2);
+    assert_eq!(code(&run(dir, &["route", "--registry", "registry.json"], None)), 2);
 }
