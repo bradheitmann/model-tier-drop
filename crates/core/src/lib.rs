@@ -26,6 +26,7 @@ pub mod attempt;
 pub mod candidate;
 pub mod canonical;
 pub mod decision;
+pub mod decision_evidence;
 pub mod disqualification;
 pub mod eval;
 pub mod execution_tier;
@@ -59,6 +60,7 @@ pub use decision::ROUTING_DECISION_SCHEMA_VERSION;
 pub use decision::{
     decide, RankEntry, RoutingDecision, Score, TierRecord, TierStatus, UnmeasuredEntry, Winner,
 };
+pub use decision_evidence::{DECISION_EVIDENCE_SCHEMA_VERSION, DECISION_EVIDENCE_V1};
 pub use disqualification::DISQUALIFICATION_SCHEMA_VERSION;
 pub use disqualification::{
     assess_disqualification, structural_disqualification, wilson_interval, Disqualification,

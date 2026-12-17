@@ -818,7 +818,7 @@ fn attempt_record_assesses_disqualification_on_the_ledgers_held_out_items_only()
     setup_files(dir);
     let o = run(dir, &["policy", "default"], None);
     let mut policy = stdout_json(&o);
-    assert_eq!(policy["schema_version"], "tier-drop.policy/2");
+    assert_eq!(policy["schema_version"], "tier-drop.policy/3");
     policy["disqualify"]["require_full_coverage"] = serde_json::json!(false);
     std::fs::write(dir.join("policy.json"), policy.to_string()).unwrap();
 
@@ -1495,4 +1495,169 @@ fn route_validate_exits_1_naming_the_missing_proof() {
         code(&run(dir, &["route", "--registry", "registry.json"], None)),
         2
     );
+}
+
+const DECISION_EVIDENCE_FIXTURE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/decision-evidence-valid-1.jsonl"
+);
+const DECISION_EVIDENCE_FIXTURE_SHA256: &str =
+    "1d6b7467c1b446fe51b2e71039580e4e60d2c2cf65c672407cd3764ffb07b38c";
+
+fn decision_evidence_dir(name: &str) -> TempDir {
+    let tmp = TempDir::new(name);
+    let dir = tmp.path();
+    setup_files(dir);
+    write_route_tasks(dir);
+    std::fs::copy(DECISION_EVIDENCE_FIXTURE, dir.join("evidence.jsonl")).unwrap();
+    let o = run(dir, &["policy", "default"], None);
+    let mut policy = stdout_json(&o);
+    policy["decision_evidence"]["min_accuracy_lower"] = serde_json::json!("0.1");
+    policy["decision_evidence"]["min_coverage"] = serde_json::json!("0.8");
+    policy["decision_evidence"]["question_for_family"] =
+        serde_json::json!({ "ticket.priority": "catalogue-checks" });
+    std::fs::write(dir.join("evidence-policy.json"), policy.to_string()).unwrap();
+    tmp
+}
+
+fn route_with_evidence(dir: &Path, registry: &str, ledger: Option<&str>) -> Output {
+    let mut args = vec![
+        "route",
+        "--task",
+        "classify.json",
+        "--registry",
+        registry,
+        "--policy",
+        "evidence-policy.json",
+        "--decision-evidence",
+        "evidence.jsonl",
+    ];
+    if let Some(l) = ledger {
+        args.extend(["--ledger", l]);
+    }
+    run(dir, &args, None)
+}
+
+fn registry_with_clef_flash_jev(dir: &Path, deployment: &str, file: &str) {
+    let mut registry: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("registry.json")).unwrap()).unwrap();
+    if deployment == "omlx-mbp-test" {
+        let mut test_deployment = registry["deployments"][0].clone();
+        test_deployment["id"] = serde_json::json!("omlx-mbp-test");
+        registry["deployments"]
+            .as_array_mut()
+            .unwrap()
+            .push(test_deployment);
+    }
+    for model in registry["models"].as_array_mut().unwrap() {
+        if model["id"] == "jev" {
+            model["deployment_id"] = serde_json::json!(deployment);
+            model["atlas_ref"] = serde_json::json!("model-atlas:clef-flash@2026.12.16-2");
+        }
+    }
+    std::fs::write(dir.join(file), registry.to_string()).unwrap();
+}
+
+#[test]
+fn decision_evidence_fixture_is_mister_clean_valid_1_at_c79bc68() {
+    let bytes = std::fs::read(DECISION_EVIDENCE_FIXTURE).unwrap();
+    assert_eq!(
+        tier_drop_core::sha256_hex(&bytes),
+        DECISION_EVIDENCE_FIXTURE_SHA256
+    );
+    let text = String::from_utf8(bytes).unwrap();
+    assert_eq!(text.lines().count(), 27);
+    assert_eq!(text.matches("\"record\":\"aggregate\"").count(), 6);
+}
+
+#[test]
+fn newer_decision_evidence_version_is_refused() {
+    let tmp = decision_evidence_dir("de-newer");
+    let dir = tmp.path();
+    let text = std::fs::read_to_string(dir.join("evidence.jsonl")).unwrap();
+    let newer = text.replace(
+        "\"schema\":\"mister-clean.decision-evidence/1\"",
+        "\"schema\":\"mister-clean.decision-evidence/2\"",
+    );
+    assert_ne!(newer, text);
+    std::fs::write(dir.join("evidence.jsonl"), newer).unwrap();
+    let o = route_with_evidence(dir, "registry.json", Some("ledger"));
+    assert_eq!(code(&o), 1, "{}", String::from_utf8_lossy(&o.stdout));
+    let out = stdout_json(&o);
+    let issues = out["issues"].as_array().unwrap();
+    assert_eq!(issues.len(), 27);
+    assert_eq!(issues[0]["code"], "decision_evidence_version_unsupported");
+    let message = issues[0]["message"].as_str().unwrap();
+    assert!(message.contains("line 1"), "{message}");
+    assert!(
+        message.contains("`mister-clean.decision-evidence/2`")
+            && message.contains("mister-clean.decision-evidence/1"),
+        "{message}"
+    );
+    assert!(!dir.join("ledger").exists());
+}
+
+#[test]
+fn test_provider_never_qualifies_a_fleet_deployment() {
+    let tmp = decision_evidence_dir("de-provider");
+    let dir = tmp.path();
+    let o = route_with_evidence(dir, "registry.json", None);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let printed = stdout_json(&o);
+    assert_eq!(printed["assigned_tier"], "outrider-scout");
+    let proof = printed["tier_drop_proof"]["system_1_exclusion"]
+        .as_str()
+        .unwrap();
+    assert!(
+        proof.starts_with("system_one: decision_evidence_not_qualified: "),
+        "{proof}"
+    );
+
+    registry_with_clef_flash_jev(dir, "omlx-mbp", "fleet.json");
+    let o = route_with_evidence(dir, "fleet.json", Some("ledger"));
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let printed = stdout_json(&o);
+    assert_eq!(printed["assigned_tier"], "outrider-scout");
+    let proof = printed["tier_drop_proof"]["system_1_exclusion"]
+        .as_str()
+        .unwrap();
+    assert!(
+        proof.contains("jev: no_counting_aggregate for question `catalogue-checks`"),
+        "{proof}"
+    );
+    let stored = lines(&dir.join("ledger/routes.jsonl"));
+    let rec: Value = serde_json::from_str(&stored[0]).unwrap();
+    assert_eq!(rec["schema_version"], "tier-drop.route_record/2");
+    assert_eq!(
+        rec["inputs"]["decision_evidence_sha256"],
+        DECISION_EVIDENCE_FIXTURE_SHA256
+    );
+    assert_eq!(
+        rec["stage0"][0]["reason"],
+        "decision_evidence_not_qualified"
+    );
+    let considered = rec["decision_evidence"].as_array().unwrap();
+    assert_eq!(considered.len(), 1);
+    assert_eq!(considered[0]["model_id"], Value::Null);
+    assert_eq!(considered[0]["question_id"], "catalogue-checks");
+    assert_eq!(considered[0]["split"], "sealed_holdout");
+    assert_eq!(considered[0]["scoring"], "trained_head");
+    assert_eq!(
+        considered[0]["wilson_95"],
+        serde_json::json!(["0.15003899", "0.84996101"])
+    );
+    assert_eq!(considered[0]["coverage"], "0.8");
+    assert_eq!(considered[0]["qualified"], false);
+    assert_eq!(
+        considered[0]["why_not"],
+        serde_json::json!(["no_registry_model"])
+    );
+    let verify = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
+    assert_eq!(code(&verify), 0);
+
+    registry_with_clef_flash_jev(dir, "omlx-mbp-test", "test-provider.json");
+    let o = route_with_evidence(dir, "test-provider.json", None);
+    assert_eq!(code(&o), 0, "{}", String::from_utf8_lossy(&o.stdout));
+    let printed = stdout_json(&o);
+    assert_eq!(printed["assigned_tier"], "system-1");
 }

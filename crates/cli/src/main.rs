@@ -16,8 +16,10 @@ use clap::{Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tier_drop_core::decision_evidence::DecisionEvidence;
 use tier_drop_core::route::{
-    emitted_json, route, validate_route, Route, RouteInputs, RouteOutcome, RouteRecord,
+    emitted_json, route_with_decision_evidence, validate_route, Route, RouteInputs, RouteOutcome,
+    RouteRecord,
 };
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
@@ -216,6 +218,8 @@ enum Command {
         ledger: Option<PathBuf>,
         #[arg(long)]
         policy: Option<PathBuf>,
+        #[arg(long)]
+        decision_evidence: Option<PathBuf>,
     },
     /// Print JSON Schema for every record type, or for the one named.
     Schemas {
@@ -755,10 +759,23 @@ fn cmd_route(
     registry: &Path,
     ledger: Option<&Path>,
     policy: Option<&Path>,
+    decision_evidence: Option<&Path>,
 ) -> Result<Done, CliError> {
     let policy = load_policy(policy)?;
     let registry = load_registry(registry)?;
     let task = load_task(task, &policy)?;
+    let evidence = match decision_evidence {
+        Some(path) => {
+            let bytes = std::fs::read(path).map_err(|e| {
+                CliError::new(
+                    "file_unreadable",
+                    format!("decision evidence {}: {e}", path.display()),
+                )
+            })?;
+            Some(DecisionEvidence::from_jsonl(&bytes).map_err(CliError::Issues)?)
+        }
+        None => None,
+    };
     let ledger = ledger.map(Ledger::new);
     let (dqs, attempts) = match &ledger {
         Some(l) => (
@@ -770,7 +787,14 @@ fn cmd_route(
         ),
         None => (Vec::new(), Vec::new()),
     };
-    let decision = match route(&task, &registry, &dqs, &attempts, &policy) {
+    let decision = match route_with_decision_evidence(
+        &task,
+        &registry,
+        &dqs,
+        &attempts,
+        &policy,
+        evidence.as_ref(),
+    ) {
         RouteOutcome::Routed(decision) => decision,
         RouteOutcome::Refused { issues, .. } => return Err(CliError::Issues(issues)),
     };
@@ -953,7 +977,14 @@ fn run(cli: Cli) -> Result<Done, CliError> {
             registry: Some(registry),
             ledger,
             policy,
-        } => cmd_route(&task, &registry, ledger.as_deref(), policy.as_deref()),
+            decision_evidence,
+        } => cmd_route(
+            &task,
+            &registry,
+            ledger.as_deref(),
+            policy.as_deref(),
+            decision_evidence.as_deref(),
+        ),
         Command::Route { validate: None, .. } => Err(CliError::new(
             "usage",
             "route needs --task and --registry, or the validate subcommand".to_string(),

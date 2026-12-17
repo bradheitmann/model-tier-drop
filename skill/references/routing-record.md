@@ -84,19 +84,22 @@ Each entry has `candidate`, `attempt_id`, `missing_metrics`, `cost_micro_usd`, `
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | string | `tier-drop.route_record/1`. A newer version is refused, naming the version offered and `/1`. |
+| `schema_version` | string | `tier-drop.route_record/1`, or `/2` when decision evidence took part (`--decision-evidence` was given, or the policy sets `decision_evidence.required`). Both read; a `/1` record carrying `/2` fields, a `/2` record missing them, and any newer version are refused, naming the versions. |
 | `route_id` | string | `rt-` followed by the first 16 hex characters of `inputs_sha256`. |
 | `task_id` | string | The task routed. |
 | `family` | string | The task's activity. |
 | `route` | object | The emitted `tier-drop.route/1` object, exactly as printed. |
 | `engine_tier` | `Tier` or null | The engine tier assigned (`system_one`, `specialised` or `tailored`); `null` for `outrider-scout`. |
 | `candidates` | array of `Candidate` | The assigned tier's untried candidates in `tier-drop plan`'s order; empty for `outrider-scout` and for a tier that awaits a disqualification. |
-| `stage0` | array | One `{ "tier", "status", "reason", "detail" }` per pre-LLM tier checked, in the order checked. `status` is `open`, `awaiting_disqualification` or `excluded`; `reason` is the skip reason of an `excluded` tier and `null` otherwise. |
+| `stage0` | array | One `{ "tier", "status", "reason", "detail" }` per pre-LLM tier checked, in the order checked. `status` is `open`, `awaiting_disqualification` or `excluded`; `reason` is the skip reason of an `excluded` tier (`/2` adds `decision_evidence_not_qualified` and `decision_evidence_missing` for `system_one`) and `null` otherwise. |
 | `triggers` | array of strings | The typed triggers; `route.triggers` is rendered from them. `/1` holds `system_1_open`, `system_1_awaits_disqualification`, `specialized_slm_open`, `specialized_slm_awaits_disqualification`, `pre_llm_tiers_excluded` and `no_stage_1_inputs`. |
-| `inputs` | object | `task_sha256`, `registry_sha256` and `policy_sha256` (each the SHA-256 of the canonical JSON of the parsed record without any `record_sha256` key), and the sorted, deduplicated `disqualification_ids` and `attempt_ids` (this task's attempts only) passed to the engine. |
+| `decision_evidence` | array (`/2` only) | Each aggregate of the decision-evidence file whose `question_id` is the one `decision_evidence.question_for_family` maps the task family to: `model_id` (null when it speaks for no `system_one` decision model), `question_id`, `split`, `scoring`, `wilson_95`, `coverage`, the cited `brier`, `log_loss` and `ece` (never thresholded), `qualified`, and `why_not`. Empty when the evidence is required and absent. |
+| `inputs` | object | `task_sha256`, `registry_sha256` and `policy_sha256` (each the SHA-256 of the canonical JSON of the parsed record without any `record_sha256` key), and the sorted, deduplicated `disqualification_ids` and `attempt_ids` (this task's attempts only) passed to the engine. `/2` adds `decision_evidence_sha256`: the SHA-256 of the evidence file's bytes, or null. |
 | `inputs_sha256` | string | SHA-256 of the canonical JSON of `inputs`. |
 | `decided_at` | RFC 3339 UTC timestamp | The command line tool's clock when the route was made. The engine reads no clock. |
 | `record_sha256` | string | SHA-256 of the canonical JSON of this record without this field. |
+
+Stage 0 reads `mister-clean.decision-evidence/1` (`tier-drop route --decision-evidence FILE.jsonl`; the harness runs mister-clean's validator first) and uses `record: "aggregate"` lines only. An aggregate speaks for a registry model only when `group.identity.route.provider_id` equals the model's `deployment_id` and the card in `group.identity.model` equals the card of its `atlas_ref`, versions ignored; a null card speaks for no model. It counts only with `split` `sealed_holdout`, `scoring` `trained_head` and no `simulated` population. A `system_one` decision model qualifies when it has a counting aggregate and every one has `wilson_95` lower bound at or above `decision_evidence.min_accuracy_lower` and `coverage` at or above `decision_evidence.min_coverage` (policy `/3`; guesses 0.8 and 0.9), compared as exact decimals. With evidence, an unqualified model leaves the candidates, and a `system_one` tier left without candidates is excluded with `decision_evidence_not_qualified`, naming each model's numbers and the floors. Without evidence nothing changes unless `decision_evidence.required` is true, which excludes the tier with `decision_evidence_missing`. Deterministic tools are never affected. Policies `/1` and `/2` read with an empty question map.
 
 A `specialized-slm` route whose `stage0` shows `system_one` excluded before the assigned tier, with `system_1_exclusion` null or empty, is refused (`system_1_exclusion_missing`). `tier-drop ledger verify` covers `routes.jsonl` like every other ledger file.
 

@@ -1,13 +1,21 @@
 //! Routing policy: floors, ranking bands, disqualification thresholds, compositions and holdout.
 
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Deserializer, Serialize};
+
+use crate::decision_evidence::{DecisionEvidencePolicy, Fraction};
 
 /// The default policy file, embedded at compile time.
 pub const POLICY_DEFAULT_JSON: &str = include_str!("../../../registry/policy.default.json");
 
 pub const POLICY_V1: &str = "tier-drop.policy/1";
 pub const POLICY_V2: &str = "tier-drop.policy/2";
+pub const POLICY_V3: &str = "tier-drop.policy/3";
+pub const S1_MIN_ACCURACY_LOWER_GUESS: &str = "0.8";
+pub const S1_MIN_COVERAGE_GUESS: &str = "0.9";
+pub const DECISION_EVIDENCE_REQUIRED_GUESS: bool = false;
 pub const POLICY_V1_THRESHOLD_SOURCE: &str = "unrecorded (tier-drop.policy/1)";
 pub const POLICY_V1_CONFIDENCE_GUESS: Confidence = Confidence::P95;
 
@@ -39,6 +47,28 @@ pub struct Policy {
     pub prefer_local: bool,
     /// Held-out split settings.
     pub holdout: HoldoutPolicy,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub decision_evidence: Option<DecisionEvidencePolicy>,
+}
+
+impl Policy {
+    pub fn decision_evidence(&self) -> DecisionEvidencePolicy {
+        self.decision_evidence
+            .clone()
+            .unwrap_or_else(decision_evidence_guess)
+    }
+}
+
+pub fn decision_evidence_guess() -> DecisionEvidencePolicy {
+    let fraction = |text: &str| {
+        Fraction::try_from(text.to_string()).expect("the guessed floors are fractions")
+    };
+    DecisionEvidencePolicy {
+        required: DECISION_EVIDENCE_REQUIRED_GUESS,
+        min_accuracy_lower: fraction(S1_MIN_ACCURACY_LOWER_GUESS),
+        min_coverage: fraction(S1_MIN_COVERAGE_GUESS),
+        question_for_family: BTreeMap::new(),
+    }
 }
 
 /// Evidence threshold for a `floors_not_met` disqualification.
@@ -200,6 +230,8 @@ struct PolicyFile {
     #[serde(default = "default_true")]
     prefer_local: bool,
     holdout: HoldoutPolicy,
+    #[serde(default)]
+    decision_evidence: Option<DecisionEvidencePolicy>,
 }
 
 impl TryFrom<PolicyFile> for Policy {
@@ -207,6 +239,23 @@ impl TryFrom<PolicyFile> for Policy {
 
     fn try_from(f: PolicyFile) -> Result<Self, Self::Error> {
         let d = &f.disqualify;
+        let v2_missing = || -> Vec<&'static str> {
+            [
+                d.threshold_basis.is_none().then_some(
+                    "disqualify.threshold_basis ({ \"kind\": \"guess\" | \"measurement\", \"source\": … })",
+                ),
+                d.confidence.is_none().then_some("disqualify.confidence (0.9, 0.95 or 0.99)"),
+            ]
+            .into_iter()
+            .flatten()
+            .collect()
+        };
+        let carries_decision_evidence = |version: &str| {
+            f.decision_evidence.as_ref().map(|_| {
+                format!("a {version} policy cannot carry decision_evidence; set schema_version to {POLICY_V3}")
+            })
+        };
+        let mut problems: Vec<String> = Vec::new();
         match f.schema_version.as_str() {
             POLICY_V1 => {
                 let carried: Vec<&str> = [
@@ -217,34 +266,52 @@ impl TryFrom<PolicyFile> for Policy {
                 .flatten()
                 .collect();
                 if !carried.is_empty() {
-                    return Err(format!(
+                    problems.push(format!(
                         "a {POLICY_V1} policy cannot carry {}; set schema_version to {POLICY_V2}",
                         carried.join(" or ")
                     ));
                 }
+                problems.extend(carries_decision_evidence(POLICY_V1));
             }
             POLICY_V2 => {
-                let missing: Vec<&str> = [
-                    d.threshold_basis.is_none().then_some(
-                        "disqualify.threshold_basis ({ \"kind\": \"guess\" | \"measurement\", \"source\": … })",
-                    ),
-                    d.confidence.is_none().then_some("disqualify.confidence (0.9, 0.95 or 0.99)"),
-                ]
-                .into_iter()
-                .flatten()
-                .collect();
+                let missing = v2_missing();
                 if !missing.is_empty() {
-                    return Err(format!(
+                    problems.push(format!(
                         "a {POLICY_V2} policy requires {}",
                         missing.join(" and ")
                     ));
                 }
+                problems.extend(carries_decision_evidence(POLICY_V2));
             }
-            other => {
-                return Err(format!(
-                    "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1} and {POLICY_V2}; a newer version needs a newer tier-drop"
-                ))
+            POLICY_V3 => {
+                let mut missing = v2_missing();
+                if f.decision_evidence.is_none() {
+                    missing.push(
+                        "decision_evidence ({ \"required\", \"min_accuracy_lower\", \"min_coverage\", \"question_for_family\" })",
+                    );
+                }
+                if !missing.is_empty() {
+                    problems.push(format!(
+                        "a {POLICY_V3} policy requires {}",
+                        missing.join(" and ")
+                    ));
+                }
             }
+            other => problems.push(format!(
+                "policy schema_version `{other}` is not accepted; this build reads {POLICY_V1}, {POLICY_V2} and {POLICY_V3}; a newer version needs a newer tier-drop"
+            )),
+        }
+        if let Some(de) = &f.decision_evidence {
+            for (family, question) in &de.question_for_family {
+                if family.trim().is_empty() || question.trim().is_empty() {
+                    problems.push(format!(
+                        "decision_evidence.question_for_family maps `{family}` to `{question}`; both the family and the question_id must be non-empty"
+                    ));
+                }
+            }
+        }
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
         }
         Ok(Policy {
             schema_version: f.schema_version,
@@ -259,6 +326,7 @@ impl TryFrom<PolicyFile> for Policy {
             prefer_open_weight: f.prefer_open_weight,
             prefer_local: f.prefer_local,
             holdout: f.holdout,
+            decision_evidence: f.decision_evidence,
         })
     }
 }
@@ -288,7 +356,15 @@ mod tests {
         let p = Policy::default();
         let file: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
         assert_eq!(serde_json::to_value(&p).unwrap(), file);
-        assert_eq!(p.schema_version, "tier-drop.policy/2");
+        assert_eq!(p.schema_version, "tier-drop.policy/3");
+        let de = p.decision_evidence();
+        assert_eq!(Some(&de), p.decision_evidence.as_ref());
+        assert_eq!(de, decision_evidence_guess());
+        assert_eq!(de.min_accuracy_lower.as_str(), S1_MIN_ACCURACY_LOWER_GUESS);
+        assert_eq!(de.min_coverage.as_str(), S1_MIN_COVERAGE_GUESS);
+        assert_eq!(de.required, DECISION_EVIDENCE_REQUIRED_GUESS);
+        assert!(!de.required);
+        assert!(de.question_for_family.is_empty());
         assert!(p.tailored_first);
         assert_eq!(
             p.required_floors,
@@ -334,6 +410,9 @@ mod tests {
         let mut v: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
         v["schema_version"] = json!(version);
         v["disqualify"] = disqualify;
+        if version != POLICY_V3 {
+            v.as_object_mut().unwrap().remove("decision_evidence");
+        }
         v
     }
 
@@ -464,8 +543,8 @@ mod tests {
         v["disqualify"]["confidence"] = json!(0.95);
         refusal(v);
         let mut v: serde_json::Value = serde_json::from_str(POLICY_DEFAULT_JSON).unwrap();
-        v["schema_version"] = json!("tier-drop.policy/3");
+        v["schema_version"] = json!("tier-drop.policy/4");
         let e = refusal(v);
-        assert!(e.contains("tier-drop.policy/3"), "{e}");
+        assert!(e.contains("tier-drop.policy/4"), "{e}");
     }
 }
