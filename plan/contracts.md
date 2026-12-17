@@ -425,3 +425,20 @@ Rollback: revert the merge commit on main.
 ## V-35 Verify Stage 0 reads decision-evidence/1 — kind: verify — verifies S-35
 
 QA (different family, model and reasoning level from the author) reruns the S-35 checks on the frozen tip, recomputes one aggregate's qualification by hand from its `wilson_95` and `coverage`, and applies mutants: (a) let an `option_scoring` aggregate qualify; (b) drop the coverage floor; (c) count a `test` split aggregate; (d) count an aggregate with `simulated` population; (e) join on card alone, ignoring `provider_id` (the test-provider test fails); (f) compare thresholds as f64 with a value that differs at the eighth decimal (the exact-threshold test fails); (g) treat absent evidence as qualified when `required` is true.
+
+## S-32 Trusted UTC and evidence freshness — kind: implement — epics E1 E2 (amendment 2026-12-16-routing-approved-build-2; interim, not protected)
+
+Requirements: none named (provisional R-60 to R-66 family). Normative design: `plan/amendments/2026-12-16-routing-approved-build-2.md`, section S-32. Depends on: S-35 merged. Write prefixes: `crates/core/src/`, `crates/core/tests/`, `crates/cli/src/`, `crates/cli/tests/`, `crates/cli/tests/fixtures/`, `crates/worker/src/`, `registry/policy.default.json`, `skill/references/registry.md` and `skill/references/routing-record.md` (one section each).
+Design decided here, beyond the normative section:
+- `UtcInstant` lives in the core, parses only RFC 3339 UTC with `Z`, and has no constructor that reads a clock; the CLI builds it from its clock at each command, the Worker from the request's runtime time, tests from literals. `plan_next`, `adjacent`, `decide` and `route` each take it; no default.
+- Route facts reach the core as typed values: the CLI's atlas reader resolves a registry/3 model's `atlas_route` against the pinned export (model-atlas 2026.12.16-2) and passes `{model_id, route_id, last_verified, freshness_days}`; the exact local-route join of S-36 (provider id plus wire id) moves from the S-36 test into the reader (S-36 obligation), and the reader parses `provider` and `provider_model_id`.
+- Drift canary: `tier-drop route --canary-status <file.json>` reads the JSON output of mister-clean's `canary status --ledger <file> --json` (mister-clean 2f725e6, policy schema `mister-clean.canary-policy/1`), produced by the harness, never by the CLI. Each quarantined route is listed in the route record with its reason, never dropped silently. A missing or unreadable file named on the command line is refused naming the path; the canary's exit codes (0 ok, 1 quarantined, 2 broken or empty ledger) are the harness's to act on.
+- The decision record and the route record list stale, unknown and quarantined routes; the route record moves to its next version and readers accept every older one.
+- V-24 D1 (presence check): an explicit `"kind"` on a `/1` or `/2` registry is refused even when its value is `model`.
+Steps: 1. Tests first: every test the normative section names, plus `local_route_join_lives_in_the_reader`, `quarantined_route_is_listed_never_dropped`, `canary_status_file_missing_is_refused`, `explicit_kind_model_on_v2_is_refused`, `older_route_records_still_read`. 2. Implement. 3. Document `atlas_route` in `skill/references/registry.md` and the new record fields in `skill/references/routing-record.md`.
+Checks: the root workspace gates; the wasm build of `tier-drop-core`; the purity grep empty; the Worker gates; no comment line added in first-party code; `charter check --strict`; `gitleaks protect --staged --redact`; the CI run on the frozen head succeeds.
+Rollback: revert the merge commit on main.
+
+## V-32 Verify trusted UTC and evidence freshness — kind: verify — verifies S-32
+
+As the amendment's section "V-32 to V-35" states: QA (different family, model and reasoning level from the author) reruns every S-32 check on the frozen tip, recomputes one stale route by hand from its `last_verified`, `freshness_days` and the injected `now`, and applies the DONE list's mutants.
