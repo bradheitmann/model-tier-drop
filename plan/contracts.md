@@ -443,3 +443,14 @@ Rollback: revert the merge commit on main.
 ## V-32 Verify trusted UTC and evidence freshness — kind: verify — verifies S-32
 
 As the amendment's section "V-32 to V-35" states: QA (different family, model and reasoning level from the author) reruns every S-32 check on the frozen tip, recomputes one stale route by hand from its `last_verified`, `freshness_days` and the injected `now`, and applies the DONE list's mutants.
+
+## S-34 Docs and cost rows — kind: implement — epic E5 (amendment 2026-12-16-routing-approved-build-2; interim, not protected)
+
+Requirements: none. Normative design: `plan/amendments/2026-12-16-routing-approved-build-2.md`, section S-34. Depends on: S-25 merged. Write prefixes: `skill/SKILL.md`, `README.md`, `adapters/dsh/`, `charter/COST.jsonl`, and, for deleting false comment lines only, `crates/core/src/lib.rs` (its module doc) and `crates/cli/tests/atlas_export.rs`.
+Steps: 1. SKILL.md and README.md state what the code does today: the held-out pass-rate rule with `split` and the Wilson upper bound (S-22), the policy's `threshold_basis` and `confidence`, the money fields `cost_micro_usd` and `cost_basis` and unpriced-after-priced (S-23), `ledger verify` over seven ledger files including routes.jsonl (S-25), and the route command in one place (S-25 already added a section to SKILL.md; do not duplicate it). The README walkthrough keeps passing (`walkthrough_from_readme_runs_end_to_end`). 2. The dsh test fixture uses `cost_micro_usd`; `pnpm check` in adapters/dsh stays green. 3. Delete the false comment lines: crates/core/src/lib.rs's module doc that says timestamps reach the engine as plain strings (S-32 injects `UtcInstant`), and atlas_export.rs's comments that say deepseek-v4-flash has no route (V-36 D1). Add no comment. 4. Cost rows with `charter cost add` for s20, s21, s22, s23, s24, s25, s31, s35 and s36, one per seat, summed from the seat session logs kept in the private evidence root (sessions/), each with its source and the log's sha256; a seat whose log is not kept, and s10 and s14 (their seats' logs are not in the evidence root), get an unmeasured row with the reason. Never write 0 for unknown.
+Checks: the root workspace gates; `pnpm check` in adapters/dsh; `charter check --strict` with no cost-row warning for the listed slices; no comment line added in first-party code; `gitleaks protect --staged --redact`; the CI run on the frozen head succeeds.
+Rollback: revert the merge commit on main.
+
+## V-34 Verify docs and cost rows — kind: verify — verifies S-34
+
+As the amendment's section "V-32 to V-35" states: QA (different family, model and reasoning level from the author) reruns every S-34 check on the frozen tip, recomputes one cost row by hand from its session log, and applies the DONE list's mutants.
