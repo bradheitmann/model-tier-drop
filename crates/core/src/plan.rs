@@ -16,6 +16,7 @@ use crate::money::priced_first;
 use crate::policy::Policy;
 use crate::qos::{qos_gate, QosGateResult};
 use crate::registry::{Locality, Model, Registry};
+use crate::route::TierStatus;
 use crate::task::Task;
 use crate::tier::Tier;
 
@@ -322,6 +323,45 @@ pub(crate) fn tier_offer(
     }
 }
 
+pub(crate) fn tier_status(
+    task: &Task,
+    registry: &Registry,
+    gate: &QosGateResult,
+    disqualifications: &[Disqualification],
+    tried: &[&Candidate],
+    policy: &Policy,
+    tier: Tier,
+) -> TierStatus {
+    let models = match structural_skip(task, registry, gate, tier) {
+        Ok(models) => models,
+        Err((reason, detail)) => return TierStatus::Excluded { reason, detail },
+    };
+    let dq = in_force_ids(disqualifications, task, tier, registry);
+    if !dq.is_empty() {
+        return TierStatus::Excluded {
+            reason: SkipReason::Disqualified,
+            detail: dq.join(", "),
+        };
+    }
+    let untried = |cs: Vec<Candidate>| -> Vec<Candidate> {
+        cs.into_iter().filter(|c| !tried.contains(&c)).collect()
+    };
+    let open_singles = untried(singles(&models, registry, policy));
+    if !open_singles.is_empty() {
+        return TierStatus::Open {
+            candidates: open_singles,
+        };
+    }
+    let open_comps = untried(compositions(tier, &models, task, registry, gate, policy));
+    if open_comps.is_empty() {
+        TierStatus::AwaitingDisqualification
+    } else {
+        TierStatus::Open {
+            candidates: open_comps,
+        }
+    }
+}
+
 /// The lowest non-disqualified, non-skipped tier on the ladder and its untried candidates, or `exhausted`.
 ///
 /// `disqualifications` are honoured by family and registry date only (`Disqualification::is_in_force`);
@@ -339,9 +379,6 @@ pub fn plan_next(
         .filter(|a| a.task_id == task.task_id)
         .map(|a| &a.candidate)
         .collect();
-    let untried = |cs: Vec<Candidate>| -> Vec<Candidate> {
-        cs.into_iter().filter(|c| !tried.contains(&c)).collect()
-    };
     let mut skipped = Vec::new();
     let lad = ladder(task, registry, policy);
     // decision (settled by QA V-02): when no tailored model binds the family, tailored is not on
@@ -365,53 +402,51 @@ pub fn plan_next(
         s
     };
     for tier in lad.iter().copied() {
-        let models = match structural_skip(task, registry, &gate, tier) {
-            Ok(models) => models,
-            Err((reason, detail)) => {
-                skipped.push(SkippedTier {
-                    tier,
-                    reason,
-                    detail,
-                });
-                continue;
-            }
-        };
-        let dq = in_force_ids(disqualifications, task, tier, registry);
-        if !dq.is_empty() {
-            skipped.push(SkippedTier {
-                tier,
-                reason: SkipReason::Disqualified,
-                detail: dq.join(", "),
-            });
-            continue;
-        }
-        let open_singles = untried(singles(&models, registry, policy));
-        if !open_singles.is_empty() {
-            return Plan::Try {
-                tier,
-                candidates: open_singles,
-                skipped: with_trailing(skipped),
-                detail: String::new(),
-            };
-        }
-        let open_comps = untried(compositions(tier, &models, task, registry, &gate, policy));
-        let detail = if open_comps.is_empty() {
-            format!(
-                "tier {} is exhausted: every single and composition has an attempt; it awaits a disqualification assessment before the task may move up",
-                tier.as_str()
-            )
-        } else {
-            format!(
-                "every single in tier {} has an attempt; offering compositions",
-                tier.as_str()
-            )
-        };
-        return Plan::Try {
+        match tier_status(
+            task,
+            registry,
+            &gate,
+            disqualifications,
+            &tried,
+            policy,
             tier,
-            candidates: open_comps,
-            skipped: with_trailing(skipped),
-            detail,
-        };
+        ) {
+            TierStatus::Excluded { reason, detail } => skipped.push(SkippedTier {
+                tier,
+                reason,
+                detail,
+            }),
+            TierStatus::Open { candidates } => {
+                let detail = if candidates
+                    .iter()
+                    .any(|c| matches!(c, Candidate::Single { .. }))
+                {
+                    String::new()
+                } else {
+                    format!(
+                        "every single in tier {} has an attempt; offering compositions",
+                        tier.as_str()
+                    )
+                };
+                return Plan::Try {
+                    tier,
+                    candidates,
+                    skipped: with_trailing(skipped),
+                    detail,
+                };
+            }
+            TierStatus::AwaitingDisqualification => {
+                return Plan::Try {
+                    tier,
+                    candidates: Vec::new(),
+                    skipped: with_trailing(skipped),
+                    detail: format!(
+                        "tier {} is exhausted: every single and composition has an attempt; it awaits a disqualification assessment before the task may move up",
+                        tier.as_str()
+                    ),
+                };
+            }
+        }
     }
     Plan::Exhausted {
         skipped: with_trailing(skipped),

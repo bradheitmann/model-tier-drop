@@ -16,12 +16,16 @@ use clap::{Parser, Subcommand};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 use serde_json::{json, Value};
+use tier_drop_core::route::{
+    emitted_json, route, validate_route, Route, RouteInputs, RouteOutcome, RouteRecord,
+};
 use tier_drop_core::summarise_eval as summarise_run;
 use tier_drop_core::{
-    adjacent, assess_disqualification, check_floors, dataset_filter, decide, plan_next, qos_gate,
-    schemas, sha256_hex, split_holdout, validate_attempt, validate_registry, validate_task,
-    Attempt, Candidate, Disqualification, DisqualificationReason, EvalItem, EvalSplit, Floor,
-    Issue, ModelRef, Policy, Purpose, Registry, Task, Tier, DISQUALIFICATION_SCHEMA_VERSION,
+    adjacent, all_schemas, assess_disqualification, check_floors, dataset_filter, decide,
+    plan_next, qos_gate, sha256_hex, split_holdout, validate_attempt, validate_registry,
+    validate_task, Attempt, Candidate, Disqualification, DisqualificationReason, EvalItem,
+    EvalSplit, Floor, Issue, ModelRef, Policy, Purpose, Registry, Task, Tier,
+    DISQUALIFICATION_SCHEMA_VERSION,
 };
 
 use crate::ledger::{Kind, Ledger};
@@ -196,6 +200,23 @@ enum Command {
     /// Export dataset rows.
     #[command(subcommand)]
     Dataset(DatasetCmd),
+    #[command(
+        about = "Print the Stage 0 route for a task; with --ledger, append its record to routes.jsonl.",
+        args_conflicts_with_subcommands = true,
+        subcommand_negates_reqs = true
+    )]
+    Route {
+        #[command(subcommand)]
+        validate: Option<RouteCmd>,
+        #[arg(long, required = true)]
+        task: Option<PathBuf>,
+        #[arg(long, required = true)]
+        registry: Option<PathBuf>,
+        #[arg(long)]
+        ledger: Option<PathBuf>,
+        #[arg(long)]
+        policy: Option<PathBuf>,
+    },
     /// Print JSON Schema for every record type, or for the one named.
     Schemas {
         #[arg(value_parser = parse_schema_name)]
@@ -209,6 +230,15 @@ enum RegistryCmd {
     Validate { file: PathBuf },
     /// Print registry/registry.example.json.
     Example,
+}
+
+#[derive(Subcommand)]
+enum RouteCmd {
+    #[command(about = "Validate a route object: exit 1 with its issues.")]
+    Validate {
+        #[arg(long)]
+        route: PathBuf,
+    },
 }
 
 #[derive(Subcommand)]
@@ -328,7 +358,7 @@ fn parse_timestamp(s: &str) -> Result<String, String> {
 }
 
 fn parse_schema_name(s: &str) -> Result<String, String> {
-    let all = schemas();
+    let all = all_schemas();
     if all.contains_key(s) {
         Ok(s.to_string())
     } else {
@@ -720,8 +750,61 @@ fn cmd_dataset_export(
     Ok(Done::text(out))
 }
 
+fn cmd_route(
+    task: &Path,
+    registry: &Path,
+    ledger: Option<&Path>,
+    policy: Option<&Path>,
+) -> Result<Done, CliError> {
+    let policy = load_policy(policy)?;
+    let registry = load_registry(registry)?;
+    let task = load_task(task, &policy)?;
+    let ledger = ledger.map(Ledger::new);
+    let (dqs, attempts) = match &ledger {
+        Some(l) => (
+            current_disqualifications(l)?,
+            l.read::<Attempt>(Kind::Attempts)?
+                .into_iter()
+                .filter(|a| a.task_id == task.task_id)
+                .collect::<Vec<_>>(),
+        ),
+        None => (Vec::new(), Vec::new()),
+    };
+    let decision = match route(&task, &registry, &dqs, &attempts, &policy) {
+        RouteOutcome::Routed(decision) => decision,
+        RouteOutcome::Refused { issues, .. } => return Err(CliError::Issues(issues)),
+    };
+    if let Some(l) = &ledger {
+        let inputs = RouteInputs::of(&task, &registry, &policy, &dqs, &attempts);
+        let record = RouteRecord::new(&task, &decision, inputs, &clock::now_rfc3339());
+        if let Some(line) = l.line_of(Kind::Routes, "route_id", &record.route_id)? {
+            return Err(CliError::Issues(vec![Issue {
+                code: "duplicate_route_id".to_string(),
+                message: format!(
+                    "route {} is already in {}:{line}; the same task, registry, policy, disqualifications and attempts give the same route_id",
+                    record.route_id,
+                    Kind::Routes.file_name()
+                ),
+            }]));
+        }
+        l.append(Kind::Routes, &record)?;
+    }
+    let mut text = emitted_json(&decision.route);
+    text.push('\n');
+    Ok(Done::text(text))
+}
+
+fn cmd_route_validate(file: &Path) -> Result<Done, CliError> {
+    let stored: Route = read_json(file, "route")?;
+    let issues = validate_route(&stored);
+    Ok(Done {
+        ok: issues.is_empty(),
+        output: Output::Json(json!({ "valid": issues.is_empty(), "issues": issues })),
+    })
+}
+
 fn cmd_schemas(name: Option<&str>) -> Result<Done, CliError> {
-    let all = schemas();
+    let all = all_schemas();
     let value = match name {
         Some(n) => all
             .get(n)
@@ -860,6 +943,21 @@ fn run(cli: Cli) -> Result<Done, CliError> {
             purpose,
             family,
         }) => cmd_dataset_export(&ledger, purpose, family.as_deref()),
+        Command::Route {
+            validate: Some(RouteCmd::Validate { route }),
+            ..
+        } => cmd_route_validate(&route),
+        Command::Route {
+            validate: None,
+            task: Some(task),
+            registry: Some(registry),
+            ledger,
+            policy,
+        } => cmd_route(&task, &registry, ledger.as_deref(), policy.as_deref()),
+        Command::Route { validate: None, .. } => Err(CliError::new(
+            "usage",
+            "route needs --task and --registry, or the validate subcommand".to_string(),
+        )),
         Command::Schemas { name } => cmd_schemas(name.as_deref()),
     }
 }

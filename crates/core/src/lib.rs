@@ -35,6 +35,7 @@ pub mod policy;
 pub mod qos;
 pub mod registry;
 pub mod rights;
+pub mod route;
 pub mod task;
 pub mod tier;
 
@@ -101,6 +102,13 @@ pub fn schemas() -> BTreeMap<&'static str, schemars::Schema> {
     out
 }
 
+pub fn all_schemas() -> BTreeMap<&'static str, schemars::Schema> {
+    let mut out = schemas();
+    out.insert("route", schemars::schema_for!(route::Route));
+    out.insert("route_record", schemars::schema_for!(route::RouteRecord));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,5 +144,24 @@ mod tests {
             .get("title")
             .and_then(|t| t.as_str());
         assert_eq!(adjacent, Some("AdjacentMoves"));
+    }
+
+    #[test]
+    fn all_schemas_are_the_eleven_plus_route_and_route_record() {
+        let all = all_schemas();
+        let mut expected: Vec<&str> = schemas().keys().copied().collect();
+        expected.extend(["route", "route_record"]);
+        expected.sort_unstable();
+        assert_eq!(all.keys().copied().collect::<Vec<_>>(), expected);
+        assert_eq!(all.len(), 13);
+        let title = |name: &str| {
+            all[name]
+                .as_value()
+                .get("title")
+                .and_then(|t| t.as_str())
+                .map(str::to_string)
+        };
+        assert_eq!(title("route").as_deref(), Some("Route"));
+        assert_eq!(title("route_record").as_deref(), Some("RouteRecord"));
     }
 }

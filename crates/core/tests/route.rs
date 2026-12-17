@@ -1,8 +1,8 @@
 use serde_json::{json, Value};
 use tier_drop_core::route::{
-    emitted_json, route, validate_route, validate_route_record, AssignedTier, Route,
-    RouteDecision, RouteInputs, RouteOutcome, RouteRecord, Stage, Stage0Status, TierDropProof,
-    Trigger, ROUTE_RECORD_SCHEMA_VERSION, ROUTE_SCHEMA_VERSION,
+    emitted_json, route, validate_route, validate_route_record, AssignedTier, Route, RouteDecision,
+    RouteInputs, RouteOutcome, RouteRecord, Stage, Stage0Status, TierDropProof, Trigger,
+    ROUTE_RECORD_SCHEMA_VERSION, ROUTE_SCHEMA_VERSION,
 };
 use tier_drop_core::{
     plan_next, record_sha256, Attempt, Candidate, Disqualification, DisqualificationReason, Plan,
@@ -154,7 +154,12 @@ fn routed(outcome: RouteOutcome) -> RouteDecision {
     }
 }
 
-fn route_of(task: &Task, dqs: &[Disqualification], attempts: &[Attempt], policy: &Policy) -> RouteDecision {
+fn route_of(
+    task: &Task,
+    dqs: &[Disqualification],
+    attempts: &[Attempt],
+    policy: &Policy,
+) -> RouteDecision {
     routed(route(task, &Registry::example(), dqs, attempts, policy))
 }
 
@@ -200,7 +205,12 @@ fn codes(issues: &[tier_drop_core::Issue]) -> Vec<String> {
     issues.iter().map(|i| i.code.clone()).collect()
 }
 
-fn record_for(task: &Task, dqs: &[Disqualification], attempts: &[Attempt], policy: &Policy) -> RouteRecord {
+fn record_for(
+    task: &Task,
+    dqs: &[Disqualification],
+    attempts: &[Attempt],
+    policy: &Policy,
+) -> RouteRecord {
     let registry = Registry::example();
     let decision = routed(route(task, &registry, dqs, attempts, policy));
     let inputs = RouteInputs::of(task, &registry, policy, dqs, attempts);
@@ -238,7 +248,10 @@ fn route_object_keys_and_order_match_the_prompt() {
         .map(String::as_str)
         .collect();
     pkeys.sort_unstable();
-    assert_eq!(pkeys, vec!["specialized_slm_exclusion", "system_1_exclusion"]);
+    assert_eq!(
+        pkeys,
+        vec!["specialized_slm_exclusion", "system_1_exclusion"]
+    );
     assert_eq!(v["schema_version"], "tier-drop.route/1");
 }
 
@@ -252,7 +265,10 @@ fn route_vocabulary_strings_match_the_prompt() {
     for (tier, s) in TIER_STRINGS {
         assert_eq!(serde_json::to_value(tier).unwrap(), json!(s));
         assert_eq!(tier.as_str(), s);
-        assert_eq!(serde_json::from_value::<AssignedTier>(json!(s)).unwrap(), tier);
+        assert_eq!(
+            serde_json::from_value::<AssignedTier>(json!(s)).unwrap(),
+            tier
+        );
     }
     assert_eq!(Stage::ALL.len(), STAGE_STRINGS.len());
     assert_eq!(AssignedTier::ALL.len(), TIER_STRINGS.len());
@@ -285,7 +301,10 @@ fn route_llm_tier_without_both_proofs_is_refused() {
         let cases: [(TierDropProof, &[&str]); 5] = [
             (proof(None, good_slm), &["system_1_exclusion"]),
             (proof(good_s1, None), &["specialized_slm_exclusion"]),
-            (proof(None, None), &["system_1_exclusion", "specialized_slm_exclusion"]),
+            (
+                proof(None, None),
+                &["system_1_exclusion", "specialized_slm_exclusion"],
+            ),
             (proof(Some(""), good_slm), &["system_1_exclusion"]),
             (proof(good_s1, Some("")), &["specialized_slm_exclusion"]),
         ];
@@ -295,7 +314,11 @@ fn route_llm_tier_without_both_proofs_is_refused() {
                 .iter()
                 .filter(|i| i.code == "tier_drop_proof_missing")
                 .collect();
-            assert_eq!(missing_issues.len(), missing.len(), "{tier:?} {p:?}: {issues:?}");
+            assert_eq!(
+                missing_issues.len(),
+                missing.len(),
+                "{tier:?} {p:?}: {issues:?}"
+            );
             for field in missing {
                 assert!(
                     missing_issues.iter().any(|i| i.message.contains(field)),
@@ -342,7 +365,11 @@ fn route_stage_tier_mismatch_is_refused() {
                 assert!(issues.is_empty(), "{stage:?} {tier:?}: {issues:?}");
             } else {
                 disallowed += 1;
-                assert_eq!(codes(&issues), vec!["stage_tier_mismatch"], "{stage:?} {tier:?}");
+                assert_eq!(
+                    codes(&issues),
+                    vec!["stage_tier_mismatch"],
+                    "{stage:?} {tier:?}"
+                );
             }
         }
     }
@@ -358,7 +385,11 @@ fn route_requires_approval_outside_frontier_elite_is_refused() {
         if tier == AssignedTier::FrontierElite {
             assert!(issues.is_empty(), "{issues:?}");
         } else {
-            assert_eq!(issues, vec!["requires_approval_outside_frontier_elite"], "{tier:?}");
+            assert_eq!(
+                issues,
+                vec!["requires_approval_outside_frontier_elite"],
+                "{tier:?}"
+            );
         }
     }
 }
@@ -372,14 +403,22 @@ fn route_handoff_context_outside_post_outrider_is_refused() {
         if stage == Stage::PostOutriderRoute {
             assert!(issues.is_empty(), "{issues:?}");
         } else {
-            assert_eq!(issues, vec!["handoff_context_outside_post_outrider"], "{stage:?}");
+            assert_eq!(
+                issues,
+                vec!["handoff_context_outside_post_outrider"],
+                "{stage:?}"
+            );
         }
     }
 }
 
 #[test]
 fn route_schema_version_other_than_v1_is_refused() {
-    let mut r = a_route(Stage::TierDropGate, AssignedTier::System1, proof(None, None));
+    let mut r = a_route(
+        Stage::TierDropGate,
+        AssignedTier::System1,
+        proof(None, None),
+    );
     r.schema_version = "tier-drop.route/2".into();
     let issues = validate_route(&r);
     assert_eq!(codes(&issues), vec!["route_schema_version_unsupported"]);
@@ -396,9 +435,18 @@ fn stage0_decision_task_routes_system_1() {
     assert_eq!(d.engine_tier, Some(Tier::SystemOne));
     assert_eq!(
         d.candidates,
-        vec![Candidate::single("jev", "none"), Candidate::single("laya", "none")]
+        vec![
+            Candidate::single("jev", "none"),
+            Candidate::single("laya", "none")
+        ]
     );
-    let plan = plan_next(&task_classify(), &Registry::example(), &[], &[], &Policy::default());
+    let plan = plan_next(
+        &task_classify(),
+        &Registry::example(),
+        &[],
+        &[],
+        &Policy::default(),
+    );
     match plan {
         Plan::Try { candidates, .. } => assert_eq!(candidates, d.candidates),
         other => panic!("{other:?}"),
@@ -417,7 +465,12 @@ fn stage0_awaiting_disqualification_holds_system_1() {
         .iter()
         .enumerate()
         .map(|(i, m)| {
-            failed_attempt(&t, &format!("a{i}"), &Candidate::single(m, "none"), Tier::SystemOne)
+            failed_attempt(
+                &t,
+                &format!("a{i}"),
+                &Candidate::single(m, "none"),
+                Tier::SystemOne,
+            )
         })
         .collect();
     let d = route_of(&t, &[], &attempts, &Policy::default());
@@ -442,8 +495,14 @@ fn stage0_generate_task_passes_with_both_proofs() {
         Some(SHAPE_MISMATCH_GENERATE)
     );
     let slm = d.route.tier_drop_proof.specialized_slm_exclusion.unwrap();
-    assert!(slm.contains("specialised: no_provisioned_candidates: "), "{slm}");
-    assert!(slm.contains("tailored: no_provisioned_candidates: "), "{slm}");
+    assert!(
+        slm.contains("specialised: no_provisioned_candidates: "),
+        "{slm}"
+    );
+    assert!(
+        slm.contains("tailored: no_provisioned_candidates: "),
+        "{slm}"
+    );
     assert_eq!(slm.split("; ").count(), 2);
     assert_eq!(
         d.triggers,
@@ -452,7 +511,10 @@ fn stage0_generate_task_passes_with_both_proofs() {
     assert_eq!(d.route.handoff_context, None);
     assert!(!d.route.requires_approval);
     let tiers: Vec<Tier> = d.stage0.iter().map(|e| e.tier).collect();
-    assert_eq!(tiers, vec![Tier::SystemOne, Tier::Specialised, Tier::Tailored]);
+    assert_eq!(
+        tiers,
+        vec![Tier::SystemOne, Tier::Specialised, Tier::Tailored]
+    );
     assert!(d
         .stage0
         .iter()
@@ -523,7 +585,10 @@ fn stage0_tailored_last_still_blocks_llm_tiers() {
     let s1 = d.route.tier_drop_proof.system_1_exclusion.clone().unwrap();
     assert!(s1.starts_with("system_one: shape_mismatch:"), "{s1}");
     let tiers: Vec<Tier> = d.stage0.iter().map(|e| e.tier).collect();
-    assert_eq!(tiers, vec![Tier::SystemOne, Tier::Specialised, Tier::Tailored]);
+    assert_eq!(
+        tiers,
+        vec![Tier::SystemOne, Tier::Specialised, Tier::Tailored]
+    );
 }
 
 #[test]
@@ -532,7 +597,10 @@ fn route_record_specialized_slm_without_system_1_exclusion_is_refused() {
     assert!(validate_route_record(&rec).is_empty());
     rec.route.tier_drop_proof.system_1_exclusion = None;
     assert!(validate_route(&rec.route).is_empty());
-    assert_eq!(codes(&validate_route_record(&rec)), vec!["system_1_exclusion_missing"]);
+    assert_eq!(
+        codes(&validate_route_record(&rec)),
+        vec!["system_1_exclusion_missing"]
+    );
     rec.route.tier_drop_proof.system_1_exclusion = Some(String::new());
     assert!(codes(&validate_route_record(&rec)).contains(&"system_1_exclusion_missing".to_string()));
     let first = record_for(&task_invoice(), &[], &[], &Policy::default());
@@ -605,9 +673,16 @@ fn route_never_emits_an_llm_tier_without_proofs() {
         let p = &rec.route.tier_drop_proof;
         if rec.route.assigned_tier.is_llm() {
             llm += 1;
-            assert!(p.system_1_exclusion.as_deref().is_some_and(|s| !s.is_empty()), "{rec:?}");
             assert!(
-                p.specialized_slm_exclusion.as_deref().is_some_and(|s| !s.is_empty()),
+                p.system_1_exclusion
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty()),
+                "{rec:?}"
+            );
+            assert!(
+                p.specialized_slm_exclusion
+                    .as_deref()
+                    .is_some_and(|s| !s.is_empty()),
                 "{rec:?}"
             );
         }
@@ -631,15 +706,25 @@ fn flash_is_never_assigned_without_both_pre_llm_proofs() {
             (proof(Some(""), slm), "system_1_exclusion"),
         ] {
             let issues = validate_route(&a_route(stage, AssignedTier::Flash, p.clone()));
-            assert_eq!(codes(&issues), vec!["tier_drop_proof_missing"], "{stage:?} {p:?}");
+            assert_eq!(
+                codes(&issues),
+                vec!["tier_drop_proof_missing"],
+                "{stage:?} {p:?}"
+            );
             assert!(issues[0].message.contains(field), "{issues:?}");
         }
     }
     for rec in every_routed_record() {
         if rec.route.assigned_tier == AssignedTier::Flash {
             let p = &rec.route.tier_drop_proof;
-            assert!(p.system_1_exclusion.as_deref().is_some_and(|s| !s.is_empty()));
-            assert!(p.specialized_slm_exclusion.as_deref().is_some_and(|s| !s.is_empty()));
+            assert!(p
+                .system_1_exclusion
+                .as_deref()
+                .is_some_and(|s| !s.is_empty()));
+            assert!(p
+                .specialized_slm_exclusion
+                .as_deref()
+                .is_some_and(|s| !s.is_empty()));
         }
     }
     let mut rec = record_for(&task_generate(), &[], &[], &Policy::default());
@@ -647,7 +732,10 @@ fn flash_is_never_assigned_without_both_pre_llm_proofs() {
     rec.route.assigned_tier = AssignedTier::Flash;
     assert!(validate_route_record(&rec).is_empty());
     rec.route.tier_drop_proof.specialized_slm_exclusion = None;
-    assert_eq!(codes(&validate_route_record(&rec)), vec!["tier_drop_proof_missing"]);
+    assert_eq!(
+        codes(&validate_route_record(&rec)),
+        vec!["tier_drop_proof_missing"]
+    );
 }
 
 #[test]
@@ -683,7 +771,10 @@ fn route_inputs_digest_changes_with_each_input() {
         assert!(!digests.contains(&d));
         digests.push(d);
     }
-    assert_eq!(variants[3].disqualification_ids, vec!["dq-aaaaaaaaaaaaaaaa"]);
+    assert_eq!(
+        variants[3].disqualification_ids,
+        vec!["dq-aaaaaaaaaaaaaaaa"]
+    );
     assert_eq!(variants[4].attempt_ids, vec!["a-one"]);
     let decision = route_of(&t, &[], &[], &policy);
     let rec = RouteRecord::new(&t, &decision, base, "2026-12-16T12:00:00Z");
@@ -695,9 +786,7 @@ fn route_inputs_digest_changes_with_each_input() {
     assert_eq!(rec.record_sha256, record_sha256(&value));
     assert_eq!(
         rec.inputs_sha256,
-        tier_drop_core::sha256_hex(
-            tier_drop_core::canonical_json(&value["inputs"]).as_bytes()
-        )
+        tier_drop_core::sha256_hex(tier_drop_core::canonical_json(&value["inputs"]).as_bytes())
     );
     let b_then_a = [
         dq(&t.family, Tier::Frontier, "dq-b"),
@@ -721,7 +810,10 @@ fn emitted_triggers_are_rendered_from_typed_triggers() {
     }
     let all = [
         (Trigger::System1Open, "system_1_open"),
-        (Trigger::System1AwaitsDisqualification, "system_1_awaits_disqualification"),
+        (
+            Trigger::System1AwaitsDisqualification,
+            "system_1_awaits_disqualification",
+        ),
         (Trigger::SpecializedSlmOpen, "specialized_slm_open"),
         (
             Trigger::SpecializedSlmAwaitsDisqualification,
@@ -760,13 +852,27 @@ fn route_record_holds_the_normative_fields_and_no_task_text() {
             "triggers"
         ]
     );
-    let mut input_keys: Vec<&str> = v["inputs"].as_object().unwrap().keys().map(String::as_str).collect();
+    let mut input_keys: Vec<&str> = v["inputs"]
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     input_keys.sort_unstable();
     assert_eq!(
         input_keys,
-        vec!["attempt_ids", "disqualification_ids", "policy_sha256", "registry_sha256", "task_sha256"]
+        vec![
+            "attempt_ids",
+            "disqualification_ids",
+            "policy_sha256",
+            "registry_sha256",
+            "task_sha256"
+        ]
     );
-    assert_eq!(v["stage0"][0], json!({"tier": "system_one", "status": "open", "reason": null, "detail": ""}));
+    assert_eq!(
+        v["stage0"][0],
+        json!({"tier": "system_one", "status": "open", "reason": null, "detail": ""})
+    );
     assert_eq!(v["engine_tier"], "system_one");
     assert_eq!(v["decided_at"], "2026-12-16T12:00:00Z");
     assert!(!v.to_string().contains("input_sha256"));
@@ -774,6 +880,11 @@ fn route_record_holds_the_normative_fields_and_no_task_text() {
     assert_eq!(back, rec);
     let mut newer = v;
     newer["schema_version"] = json!("tier-drop.route_record/2");
-    let err = serde_json::from_value::<RouteRecord>(newer).unwrap_err().to_string();
-    assert!(err.contains("tier-drop.route_record/2") && err.contains("tier-drop.route_record/1"), "{err}");
+    let err = serde_json::from_value::<RouteRecord>(newer)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        err.contains("tier-drop.route_record/2") && err.contains("tier-drop.route_record/1"),
+        "{err}"
+    );
 }

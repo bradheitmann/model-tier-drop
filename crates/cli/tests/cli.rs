@@ -1344,7 +1344,10 @@ fn route_prints_only_the_emitted_object_and_appends_the_record() {
     assert!(text.is_ascii());
     let positions: Vec<usize> = ROUTE_PROMPT_KEYS
         .iter()
-        .map(|k| text.find(k).unwrap_or_else(|| panic!("{k} missing: {text}")))
+        .map(|k| {
+            text.find(k)
+                .unwrap_or_else(|| panic!("{k} missing: {text}"))
+        })
         .collect();
     assert!(positions.windows(2).all(|w| w[0] < w[1]), "{text}");
     let printed = stdout_json(&o);
@@ -1359,9 +1362,13 @@ fn route_prints_only_the_emitted_object_and_appends_the_record() {
     assert_eq!(rec["route"], printed);
     assert_eq!(rec["task_id"], "t-generate");
     assert_eq!(rec["family"], "release_notes.draft");
-    let inputs_sha256 = tier_drop_core::sha256_hex(tier_drop_core::canonical_json(&rec["inputs"]).as_bytes());
+    let inputs_sha256 =
+        tier_drop_core::sha256_hex(tier_drop_core::canonical_json(&rec["inputs"]).as_bytes());
     assert_eq!(rec["inputs_sha256"], inputs_sha256.as_str());
-    assert_eq!(rec["route_id"], format!("rt-{}", &inputs_sha256[..16]).as_str());
+    assert_eq!(
+        rec["route_id"],
+        format!("rt-{}", &inputs_sha256[..16]).as_str()
+    );
     let mut unsealed = rec.clone();
     unsealed.as_object_mut().unwrap().remove("record_sha256");
     assert_eq!(
@@ -1372,7 +1379,11 @@ fn route_prints_only_the_emitted_object_and_appends_the_record() {
     let decided_at = rec["decided_at"].as_str().unwrap();
     assert_eq!(decided_at.len(), 20);
     assert!(decided_at.ends_with('Z'));
-    let show = run(dir, &["ledger", "show", "--ledger", "ledger", "--kind", "routes"], None);
+    let show = run(
+        dir,
+        &["ledger", "show", "--ledger", "ledger", "--kind", "routes"],
+        None,
+    );
     assert_eq!(code(&show), 0);
     assert_eq!(stdout_json(&show)["routes"][0], rec);
     let verify = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
@@ -1403,8 +1414,14 @@ fn route_refuses_a_duplicate_route_id_naming_its_line() {
     assert_eq!(out["issues"][0]["code"], "duplicate_route_id");
     let message = out["issues"][0]["message"].as_str().unwrap();
     assert!(message.contains("routes.jsonl:2"), "{message}");
-    assert!(message.contains(second["route_id"].as_str().unwrap()), "{message}");
-    assert_eq!(std::fs::read(dir.join("ledger/routes.jsonl")).unwrap(), before);
+    assert!(
+        message.contains(second["route_id"].as_str().unwrap()),
+        "{message}"
+    );
+    assert_eq!(
+        std::fs::read(dir.join("ledger/routes.jsonl")).unwrap(),
+        before
+    );
 }
 
 #[test]
@@ -1419,7 +1436,11 @@ fn ledger_verify_names_the_tampered_route_line() {
     }
     let path = dir.join("ledger/routes.jsonl");
     let text = std::fs::read_to_string(&path).unwrap();
-    let tampered = text.replacen("\"assigned_tier\":\"specialized-slm\"", "\"assigned_tier\":\"system-1\"", 1);
+    let tampered = text.replacen(
+        "\"assigned_tier\":\"specialized-slm\"",
+        "\"assigned_tier\":\"system-1\"",
+        1,
+    );
     assert_ne!(tampered, text);
     std::fs::write(&path, tampered).unwrap();
     let o = run(dir, &["ledger", "verify", "--ledger", "ledger"], None);
@@ -1470,5 +1491,8 @@ fn route_validate_exits_1_naming_the_missing_proof() {
     assert_eq!(code(&good), 0, "{}", String::from_utf8_lossy(&good.stdout));
     assert_eq!(stdout_json(&good)["valid"], true);
     assert_eq!(code(&run(dir, &["route", "validate"], None)), 2);
-    assert_eq!(code(&run(dir, &["route", "--registry", "registry.json"], None)), 2);
+    assert_eq!(
+        code(&run(dir, &["route", "--registry", "registry.json"], None)),
+        2
+    );
 }

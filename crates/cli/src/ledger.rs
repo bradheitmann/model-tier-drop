@@ -17,7 +17,6 @@ use tier_drop_core::{canonical_json, record_sha256};
 
 use crate::CliError;
 
-/// The six ledger files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum Kind {
     /// `tasks.jsonl`
@@ -32,17 +31,19 @@ pub enum Kind {
     EvalRuns,
     /// `eval-splits.jsonl`
     EvalSplits,
+    Routes,
 }
 
 impl Kind {
     /// Every kind, in the order `verify` and `show` report them.
-    pub const ALL: [Kind; 6] = [
+    pub const ALL: [Kind; 7] = [
         Kind::Tasks,
         Kind::Attempts,
         Kind::Decisions,
         Kind::Disqualifications,
         Kind::EvalRuns,
         Kind::EvalSplits,
+        Kind::Routes,
     ];
 
     /// The name used by `--kind` and as the key in `ledger show` output.
@@ -54,6 +55,7 @@ impl Kind {
             Kind::Disqualifications => "disqualifications",
             Kind::EvalRuns => "eval-runs",
             Kind::EvalSplits => "eval-splits",
+            Kind::Routes => "routes",
         }
     }
 
@@ -184,6 +186,21 @@ impl Ledger {
             .values(kind)?
             .iter()
             .any(|v| v.get(field).and_then(Value::as_str) == Some(value)))
+    }
+
+    pub fn line_of(&self, kind: Kind, field: &str, value: &str) -> Result<Option<usize>, CliError> {
+        for (n, l) in self.lines(kind)? {
+            let v: Value = serde_json::from_str(&l).map_err(|e| {
+                CliError::new(
+                    "ledger_line_unreadable",
+                    format!("{}:{n}: {e}", kind.file_name()),
+                )
+            })?;
+            if v.get(field).and_then(Value::as_str) == Some(value) {
+                return Ok(Some(n));
+            }
+        }
+        Ok(None)
     }
 
     /// Re-read every line of every file and report each line that no longer verifies.
