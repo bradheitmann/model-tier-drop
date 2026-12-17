@@ -1,0 +1,683 @@
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+use crate::attempt::Attempt;
+use crate::candidate::Candidate;
+use crate::canonical::{accepted_schema_version, seal};
+use crate::disqualification::Disqualification;
+use crate::execution_tier::ExecutionTier;
+use crate::plan::{
+    ladder, plan_next, tier_status, tiers_considered, Plan, SkipReason, SkippedTier,
+};
+use crate::policy::Policy;
+use crate::qos::qos_gate;
+use crate::registry::{Issue, Registry};
+use crate::task::Task;
+use crate::tier::Tier;
+
+pub const ROUTE_V1: &str = "tier-drop.route/1";
+pub const ROUTE_SCHEMA_VERSION: &str = ROUTE_V1;
+pub const ROUTE_RECORD_V1: &str = "tier-drop.route_record/1";
+pub const ROUTE_RECORD_SCHEMA_VERSION: &str = ROUTE_RECORD_V1;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage {
+    TierDropGate,
+    PreDispatchExtreme,
+    DispatchToOutrider,
+    PostOutriderRoute,
+}
+
+impl Stage {
+    pub const ALL: [Stage; 4] = [
+        Stage::TierDropGate,
+        Stage::PreDispatchExtreme,
+        Stage::DispatchToOutrider,
+        Stage::PostOutriderRoute,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Stage::TierDropGate => "tier_drop_gate",
+            Stage::PreDispatchExtreme => "pre_dispatch_extreme",
+            Stage::DispatchToOutrider => "dispatch_to_outrider",
+            Stage::PostOutriderRoute => "post_outrider_route",
+        }
+    }
+
+    pub fn allowed_tiers(self) -> &'static [AssignedTier] {
+        match self {
+            Stage::TierDropGate => &[AssignedTier::System1, AssignedTier::SpecializedSlm],
+            Stage::PreDispatchExtreme => &[
+                AssignedTier::Flash,
+                AssignedTier::Frontier,
+                AssignedTier::FrontierElite,
+            ],
+            Stage::DispatchToOutrider => &[AssignedTier::OutriderScout],
+            Stage::PostOutriderRoute => &[
+                AssignedTier::Flash,
+                AssignedTier::Core,
+                AssignedTier::Frontier,
+                AssignedTier::FrontierElite,
+            ],
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum AssignedTier {
+    #[serde(rename = "system-1")]
+    System1,
+    #[serde(rename = "specialized-slm")]
+    SpecializedSlm,
+    #[serde(rename = "flash")]
+    Flash,
+    #[serde(rename = "core")]
+    Core,
+    #[serde(rename = "frontier")]
+    Frontier,
+    #[serde(rename = "frontier-elite")]
+    FrontierElite,
+    #[serde(rename = "outrider-scout")]
+    OutriderScout,
+}
+
+impl AssignedTier {
+    pub const ALL: [AssignedTier; 7] = [
+        AssignedTier::System1,
+        AssignedTier::SpecializedSlm,
+        AssignedTier::Flash,
+        AssignedTier::Core,
+        AssignedTier::Frontier,
+        AssignedTier::FrontierElite,
+        AssignedTier::OutriderScout,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            AssignedTier::System1 => "system-1",
+            AssignedTier::SpecializedSlm => "specialized-slm",
+            AssignedTier::Flash => "flash",
+            AssignedTier::Core => "core",
+            AssignedTier::Frontier => "frontier",
+            AssignedTier::FrontierElite => "frontier-elite",
+            AssignedTier::OutriderScout => "outrider-scout",
+        }
+    }
+
+    pub fn is_llm(self) -> bool {
+        match self {
+            AssignedTier::System1 | AssignedTier::SpecializedSlm => false,
+            AssignedTier::Flash
+            | AssignedTier::Core
+            | AssignedTier::Frontier
+            | AssignedTier::FrontierElite
+            | AssignedTier::OutriderScout => true,
+        }
+    }
+}
+
+impl From<ExecutionTier> for AssignedTier {
+    fn from(tier: ExecutionTier) -> AssignedTier {
+        match tier {
+            ExecutionTier::System1 => AssignedTier::System1,
+            ExecutionTier::SpecializedSlm => AssignedTier::SpecializedSlm,
+            ExecutionTier::Flash => AssignedTier::Flash,
+            ExecutionTier::Core => AssignedTier::Core,
+            ExecutionTier::Frontier => AssignedTier::Frontier,
+            ExecutionTier::FrontierElite => AssignedTier::FrontierElite,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct TierDropProof {
+    pub system_1_exclusion: Option<String>,
+    pub specialized_slm_exclusion: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Route {
+    pub schema_version: String,
+    pub stage: Stage,
+    pub assigned_tier: AssignedTier,
+    pub requires_approval: bool,
+    pub tier_drop_proof: TierDropProof,
+    pub handoff_context: Option<String>,
+    pub triggers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
+pub enum Trigger {
+    #[serde(rename = "system_1_open")]
+    System1Open,
+    #[serde(rename = "system_1_awaits_disqualification")]
+    System1AwaitsDisqualification,
+    #[serde(rename = "specialized_slm_open")]
+    SpecializedSlmOpen,
+    #[serde(rename = "specialized_slm_awaits_disqualification")]
+    SpecializedSlmAwaitsDisqualification,
+    #[serde(rename = "pre_llm_tiers_excluded")]
+    PreLlmTiersExcluded,
+    #[serde(rename = "no_stage_1_inputs")]
+    NoStage1Inputs,
+}
+
+impl Trigger {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Trigger::System1Open => "system_1_open",
+            Trigger::System1AwaitsDisqualification => "system_1_awaits_disqualification",
+            Trigger::SpecializedSlmOpen => "specialized_slm_open",
+            Trigger::SpecializedSlmAwaitsDisqualification => {
+                "specialized_slm_awaits_disqualification"
+            }
+            Trigger::PreLlmTiersExcluded => "pre_llm_tiers_excluded",
+            Trigger::NoStage1Inputs => "no_stage_1_inputs",
+        }
+    }
+
+    pub fn render(self) -> String {
+        self.as_str().to_string()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum TierStatus {
+    Open { candidates: Vec<Candidate> },
+    AwaitingDisqualification,
+    Excluded { reason: SkipReason, detail: String },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Stage0Status {
+    Open,
+    AwaitingDisqualification,
+    Excluded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct Stage0Entry {
+    pub tier: Tier,
+    pub status: Stage0Status,
+    pub reason: Option<SkipReason>,
+    pub detail: String,
+}
+
+impl Stage0Entry {
+    fn of(tier: Tier, status: &TierStatus) -> Stage0Entry {
+        match status {
+            TierStatus::Open { .. } => Stage0Entry {
+                tier,
+                status: Stage0Status::Open,
+                reason: None,
+                detail: String::new(),
+            },
+            TierStatus::AwaitingDisqualification => Stage0Entry {
+                tier,
+                status: Stage0Status::AwaitingDisqualification,
+                reason: None,
+                detail: format!(
+                    "every single and composition of tier {} has an attempt and no disqualification is in force",
+                    tier.as_str()
+                ),
+            },
+            TierStatus::Excluded { reason, detail } => Stage0Entry {
+                tier,
+                status: Stage0Status::Excluded,
+                reason: Some(*reason),
+                detail: detail.clone(),
+            },
+        }
+    }
+
+    fn proof(&self) -> Option<String> {
+        match (self.status, self.reason) {
+            (Stage0Status::Excluded, Some(reason)) => Some(format!(
+                "{}: {}: {}",
+                self.tier.as_str(),
+                reason.as_str(),
+                self.detail
+            )),
+            (Stage0Status::Excluded, None)
+            | (Stage0Status::Open, _)
+            | (Stage0Status::AwaitingDisqualification, _) => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct RouteDecision {
+    pub route: Route,
+    pub engine_tier: Option<Tier>,
+    pub candidates: Vec<Candidate>,
+    pub stage0: Vec<Stage0Entry>,
+    pub triggers: Vec<Trigger>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum RouteOutcome {
+    Routed(Box<RouteDecision>),
+    Refused {
+        issues: Vec<Issue>,
+        skipped: Vec<SkippedTier>,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RouteInputs {
+    pub task_sha256: String,
+    pub registry_sha256: String,
+    pub policy_sha256: String,
+    pub disqualification_ids: Vec<String>,
+    pub attempt_ids: Vec<String>,
+}
+
+fn sorted_unique(ids: impl Iterator<Item = String>) -> Vec<String> {
+    let mut v: Vec<String> = ids.collect();
+    v.sort();
+    v.dedup();
+    v
+}
+
+impl RouteInputs {
+    pub fn of(
+        task: &Task,
+        registry: &Registry,
+        policy: &Policy,
+        disqualifications: &[Disqualification],
+        attempts: &[Attempt],
+    ) -> RouteInputs {
+        RouteInputs {
+            task_sha256: seal(task),
+            registry_sha256: seal(registry),
+            policy_sha256: seal(policy),
+            disqualification_ids: sorted_unique(
+                disqualifications
+                    .iter()
+                    .map(|d| d.disqualification_id.clone()),
+            ),
+            attempt_ids: sorted_unique(
+                attempts
+                    .iter()
+                    .filter(|a| a.task_id == task.task_id)
+                    .map(|a| a.attempt_id.clone()),
+            ),
+        }
+    }
+
+    pub fn sha256(&self) -> String {
+        seal(self)
+    }
+}
+
+fn accepted_route_record_version<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<String, D::Error> {
+    accepted_schema_version(deserializer, &[ROUTE_RECORD_V1])
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RouteRecord {
+    #[serde(deserialize_with = "accepted_route_record_version")]
+    pub schema_version: String,
+    pub route_id: String,
+    pub task_id: String,
+    pub family: String,
+    pub route: Route,
+    pub engine_tier: Option<Tier>,
+    pub candidates: Vec<Candidate>,
+    pub stage0: Vec<Stage0Entry>,
+    pub triggers: Vec<Trigger>,
+    pub inputs: RouteInputs,
+    pub inputs_sha256: String,
+    pub decided_at: String,
+    #[serde(default)]
+    pub record_sha256: String,
+}
+
+impl RouteRecord {
+    pub fn new(
+        task: &Task,
+        decision: &RouteDecision,
+        inputs: RouteInputs,
+        decided_at: &str,
+    ) -> RouteRecord {
+        let inputs_sha256 = inputs.sha256();
+        let mut record = RouteRecord {
+            schema_version: ROUTE_RECORD_SCHEMA_VERSION.to_string(),
+            route_id: format!("rt-{}", &inputs_sha256[..16]),
+            task_id: task.task_id.clone(),
+            family: task.family.clone(),
+            route: decision.route.clone(),
+            engine_tier: decision.engine_tier,
+            candidates: decision.candidates.clone(),
+            stage0: decision.stage0.clone(),
+            triggers: decision.triggers.clone(),
+            inputs,
+            inputs_sha256,
+            decided_at: decided_at.to_string(),
+            record_sha256: String::new(),
+        };
+        record.record_sha256 = seal(&record);
+        record
+    }
+}
+
+fn issue(code: &str, message: String) -> Issue {
+    Issue {
+        code: code.to_string(),
+        message,
+    }
+}
+
+fn present(proof: &Option<String>) -> bool {
+    proof.as_deref().is_some_and(|s| !s.is_empty())
+}
+
+pub fn validate_route(route: &Route) -> Vec<Issue> {
+    let mut issues = Vec::new();
+    if route.schema_version != ROUTE_V1 {
+        issues.push(issue(
+            "route_schema_version_unsupported",
+            format!(
+                "route schema_version `{}` is not accepted; this build reads {ROUTE_V1}",
+                route.schema_version
+            ),
+        ));
+    }
+    let tier = route.assigned_tier;
+    let proof = &route.tier_drop_proof;
+    let fields = [
+        ("system_1_exclusion", &proof.system_1_exclusion),
+        (
+            "specialized_slm_exclusion",
+            &proof.specialized_slm_exclusion,
+        ),
+    ];
+    if tier.is_llm() {
+        for (field, value) in fields {
+            if !present(value) {
+                issues.push(issue(
+                    "tier_drop_proof_missing",
+                    format!(
+                        "assigned_tier `{}` is an LLM tier; tier_drop_proof.{field} must be non-null and non-empty",
+                        tier.as_str()
+                    ),
+                ));
+            }
+        }
+    }
+    let must_be_null: &[&str] = match tier {
+        AssignedTier::System1 => &["system_1_exclusion", "specialized_slm_exclusion"],
+        AssignedTier::SpecializedSlm => &["specialized_slm_exclusion"],
+        AssignedTier::Flash
+        | AssignedTier::Core
+        | AssignedTier::Frontier
+        | AssignedTier::FrontierElite
+        | AssignedTier::OutriderScout => &[],
+    };
+    let unexpected: Vec<&str> = fields
+        .iter()
+        .filter(|(field, value)| must_be_null.contains(field) && value.is_some())
+        .map(|(field, _)| *field)
+        .collect();
+    if !unexpected.is_empty() {
+        issues.push(issue(
+            "tier_drop_proof_unexpected",
+            format!(
+                "assigned_tier `{}` needs tier_drop_proof.{} null",
+                tier.as_str(),
+                unexpected.join(" and tier_drop_proof.")
+            ),
+        ));
+    }
+    let allowed = route.stage.allowed_tiers();
+    if !allowed.contains(&tier) {
+        issues.push(issue(
+            "stage_tier_mismatch",
+            format!(
+                "stage `{}` does not allow assigned_tier `{}`; it allows {}",
+                route.stage.as_str(),
+                tier.as_str(),
+                allowed
+                    .iter()
+                    .map(|t| t.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    if route.requires_approval && tier != AssignedTier::FrontierElite {
+        issues.push(issue(
+            "requires_approval_outside_frontier_elite",
+            format!(
+                "requires_approval is true only with frontier-elite; assigned_tier is `{}`",
+                tier.as_str()
+            ),
+        ));
+    }
+    if route.handoff_context.is_some() && route.stage != Stage::PostOutriderRoute {
+        issues.push(issue(
+            "handoff_context_outside_post_outrider",
+            format!(
+                "handoff_context is non-null only with post_outrider_route; stage is `{}`",
+                route.stage.as_str()
+            ),
+        ));
+    }
+    issues
+}
+
+fn system_1_exclusion_issues(route: &Route, stage0: &[Stage0Entry]) -> Vec<Issue> {
+    if route.assigned_tier != AssignedTier::SpecializedSlm
+        || present(&route.tier_drop_proof.system_1_exclusion)
+    {
+        return Vec::new();
+    }
+    let before_assigned = &stage0[..stage0.len().saturating_sub(1)];
+    let excluded_first = before_assigned
+        .iter()
+        .any(|e| e.tier == Tier::SystemOne && e.status == Stage0Status::Excluded);
+    if excluded_first {
+        vec![issue(
+            "system_1_exclusion_missing",
+            "assigned_tier `specialized-slm` was reached after system_one was checked and excluded; tier_drop_proof.system_1_exclusion must name that exclusion".to_string(),
+        )]
+    } else {
+        Vec::new()
+    }
+}
+
+pub fn validate_route_record(record: &RouteRecord) -> Vec<Issue> {
+    let mut issues = validate_route(&record.route);
+    issues.extend(system_1_exclusion_issues(&record.route, &record.stage0));
+    issues
+}
+
+fn gate_triggers(tier: Tier) -> Option<(AssignedTier, Trigger, Trigger)> {
+    match AssignedTier::from(ExecutionTier::default_for(tier)) {
+        AssignedTier::System1 => Some((
+            AssignedTier::System1,
+            Trigger::System1Open,
+            Trigger::System1AwaitsDisqualification,
+        )),
+        AssignedTier::SpecializedSlm => Some((
+            AssignedTier::SpecializedSlm,
+            Trigger::SpecializedSlmOpen,
+            Trigger::SpecializedSlmAwaitsDisqualification,
+        )),
+        AssignedTier::Flash
+        | AssignedTier::Core
+        | AssignedTier::Frontier
+        | AssignedTier::FrontierElite
+        | AssignedTier::OutriderScout => None,
+    }
+}
+
+fn proofs(stage0: &[Stage0Entry], pre_llm: &[(Tier, AssignedTier)]) -> TierDropProof {
+    let system_1_exclusion = stage0
+        .iter()
+        .find(|e| e.tier == Tier::SystemOne)
+        .and_then(Stage0Entry::proof);
+    let slm_tiers: Vec<Tier> = pre_llm
+        .iter()
+        .filter(|(_, a)| *a == AssignedTier::SpecializedSlm)
+        .map(|(t, _)| *t)
+        .collect();
+    let slm_proofs: Vec<String> = stage0
+        .iter()
+        .filter(|e| slm_tiers.contains(&e.tier))
+        .filter_map(Stage0Entry::proof)
+        .collect();
+    let specialized_slm_exclusion = if !slm_tiers.is_empty() && slm_proofs.len() == slm_tiers.len()
+    {
+        Some(slm_proofs.join("; "))
+    } else {
+        None
+    };
+    TierDropProof {
+        system_1_exclusion,
+        specialized_slm_exclusion,
+    }
+}
+
+fn finish(
+    stage: Stage,
+    assigned: AssignedTier,
+    engine_tier: Option<Tier>,
+    candidates: Vec<Candidate>,
+    stage0: Vec<Stage0Entry>,
+    triggers: Vec<Trigger>,
+    tier_drop_proof: TierDropProof,
+) -> RouteOutcome {
+    let route = Route {
+        schema_version: ROUTE_SCHEMA_VERSION.to_string(),
+        stage,
+        assigned_tier: assigned,
+        requires_approval: false,
+        tier_drop_proof,
+        handoff_context: None,
+        triggers: triggers.iter().map(|t| t.render()).collect(),
+    };
+    let mut issues = validate_route(&route);
+    issues.extend(system_1_exclusion_issues(&route, &stage0));
+    if !issues.is_empty() {
+        return RouteOutcome::Refused {
+            issues,
+            skipped: Vec::new(),
+        };
+    }
+    RouteOutcome::Routed(Box::new(RouteDecision {
+        route,
+        engine_tier,
+        candidates,
+        stage0,
+        triggers,
+    }))
+}
+
+pub fn route(
+    task: &Task,
+    registry: &Registry,
+    disqualifications: &[Disqualification],
+    attempts: &[Attempt],
+    policy: &Policy,
+) -> RouteOutcome {
+    let gate = qos_gate(registry, task, policy);
+    let tried: Vec<&Candidate> = attempts
+        .iter()
+        .filter(|a| a.task_id == task.task_id)
+        .map(|a| &a.candidate)
+        .collect();
+    let considered = tiers_considered(&ladder(task, registry, policy));
+    let pre_llm: Vec<(Tier, AssignedTier, Trigger, Trigger)> = considered
+        .into_iter()
+        .filter_map(|t| gate_triggers(t).map(|(a, open, awaits)| (t, a, open, awaits)))
+        .collect();
+    let pre_llm_tiers: Vec<(Tier, AssignedTier)> =
+        pre_llm.iter().map(|(t, a, _, _)| (*t, *a)).collect();
+    let mut stage0 = Vec::new();
+    for (tier, assigned, open, awaits) in pre_llm {
+        let status = tier_status(
+            task,
+            registry,
+            &gate,
+            disqualifications,
+            &tried,
+            policy,
+            tier,
+        );
+        stage0.push(Stage0Entry::of(tier, &status));
+        let (candidates, trigger) = match status {
+            TierStatus::Excluded { .. } => continue,
+            TierStatus::Open { candidates } => (candidates, open),
+            TierStatus::AwaitingDisqualification => (Vec::new(), awaits),
+        };
+        let proof = proofs(&stage0, &pre_llm_tiers);
+        return finish(
+            Stage::TierDropGate,
+            assigned,
+            Some(tier),
+            candidates,
+            stage0,
+            vec![trigger],
+            proof,
+        );
+    }
+    if let Plan::Exhausted { skipped } =
+        plan_next(task, registry, disqualifications, attempts, policy)
+    {
+        let detail = skipped
+            .iter()
+            .map(|s| format!("{}: {}: {}", s.tier.as_str(), s.reason.as_str(), s.detail))
+            .collect::<Vec<_>>()
+            .join("; ");
+        return RouteOutcome::Refused {
+            issues: vec![issue(
+                "ladder_exhausted",
+                format!(
+                    "no tier on the ladder is open for task {} in family {}, so there is no route: {detail}",
+                    task.task_id, task.family
+                ),
+            )],
+            skipped,
+        };
+    }
+    let proof = proofs(&stage0, &pre_llm_tiers);
+    finish(
+        Stage::DispatchToOutrider,
+        AssignedTier::OutriderScout,
+        None,
+        Vec::new(),
+        stage0,
+        vec![Trigger::PreLlmTiersExcluded, Trigger::NoStage1Inputs],
+        proof,
+    )
+}
+
+fn ascii_escaped(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_ascii() {
+            out.push(c);
+        } else {
+            let mut units = [0u16; 2];
+            for unit in c.encode_utf16(&mut units) {
+                out.push_str(&format!("\\u{unit:04x}"));
+            }
+        }
+    }
+    out
+}
+
+pub fn emitted_json(route: &Route) -> String {
+    ascii_escaped(&serde_json::to_string_pretty(route).unwrap_or_default())
+}

@@ -54,6 +54,19 @@ Review is strict by default. Every assertion in an output is judged under the st
 7. **Build the eval set.** Collect inputs with known expectations for the family as `EvalItem` records, each with its `source_family`, and run `tier-drop eval split --items items.json --ledger DIR`, which prints the `EvalSplit` and appends it to `DIR/eval-splits.jsonl`. This fixes which source families are held out before any attempt exists. Route each eval item as its own task, with `task_id` `<family>:<item_id>` and the attempt's `eval_item_id` set. See `references/eval-harness.md`.
 8. **Pick one ledger directory** for the family and use it for every command below.
 
+## Before dispatch: the route
+
+Run `tier-drop route --task task.json --registry registry.json --ledger DIR [--policy policy.json]` before any model is called. It prints one JSON object, `tier-drop.route/1`, with these keys in this order: `schema_version`, `stage`, `assigned_tier`, `requires_approval`, `tier_drop_proof` (`system_1_exclusion`, `specialized_slm_exclusion`), `handoff_context` and `triggers`. With `--ledger` it also appends a `tier-drop.route_record/1` line to `DIR/routes.jsonl` (fields in `references/routing-record.md`).
+
+- **Stage 0, `tier_drop_gate`.** The pre-LLM tiers are checked in ladder order: a tailored tier bound to the family (first under the default `tailored_first: true`, last when it is `false`), `system_one` (`system-1`), then `specialised` (`specialized-slm`). Each tier's status is the one `tier-drop plan` computes. The first open tier is assigned and the route stops; the record lists its untried candidates. A tier whose every single and composition has an attempt, with no disqualification in force, also stops the route: the task stays at that tier and no LLM tier is offered until the disqualification exists.
+- **Every pre-LLM tier excluded.** The route is `dispatch_to_outrider` with `assigned_tier` `outrider-scout`, and the triggers are `pre_llm_tiers_excluded` and `no_stage_1_inputs`. Both proofs name the exclusions as `<tier>: <reason>: <detail>`, the specialised and tailored entries joined with `; `.
+- **Proofs.** An LLM tier (`flash`, `core`, `frontier`, `frontier-elite`, `outrider-scout`) is never emitted without both proofs non-null and non-empty. A `system-1` route carries both proofs null. A `specialized-slm` route carries `specialized_slm_exclusion` null, and `system_1_exclusion` names the `system_one` exclusion whenever `system_one` was checked first; it is null only when a tailored tier was checked before `system_one`.
+- **No route.** When no tier on the ladder is open, the command exits 1 with issue `ladder_exhausted` and the skipped tiers.
+- **Same inputs, same id.** The same task, registry, policy, disqualifications and attempts give the same `route_id`; routing them again exits 1 with `duplicate_route_id`, naming the line of `routes.jsonl` that holds it.
+- **Checking a route object.** `tier-drop route validate --route route.json` exits 1 with its issues (`tier_drop_proof_missing`, `tier_drop_proof_unexpected`, `stage_tier_mismatch`, `requires_approval_outside_frontier_elite`, `handoff_context_outside_post_outrider`, `route_schema_version_unsupported`).
+
+The route does not change `tier-drop plan`, `adjacent` or `decide`.
+
 ## Procedure
 
 1. **Load the in-force disqualifications.** Run `tier-drop ledger show --ledger DIR --family F --kind disqualifications`. A disqualification is in force when its `family` matches, its `registry_as_of` is on or after the registry's `as_of`, and it has not expired. `tier-drop plan` applies this rule for you; reading the list tells you why tiers will be skipped.

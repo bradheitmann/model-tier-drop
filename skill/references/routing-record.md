@@ -78,6 +78,28 @@ Each entry has `candidate`, `attempt_id`, `missing_metrics`, `cost_micro_usd`, `
 
 `record_sha256` may be omitted on input; `tier-drop` fills it before writing.
 
+## Route record
+
+`tier-drop route --ledger DIR` appends one `RouteRecord` to `<ledger_dir>/routes.jsonl` before dispatch. Print its JSON Schema with `tier-drop schemas route_record`, and the emitted object's with `tier-drop schemas route`. The record holds no task text.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | string | `tier-drop.route_record/1`. A newer version is refused, naming the version offered and `/1`. |
+| `route_id` | string | `rt-` followed by the first 16 hex characters of `inputs_sha256`. |
+| `task_id` | string | The task routed. |
+| `family` | string | The task's activity. |
+| `route` | object | The emitted `tier-drop.route/1` object, exactly as printed. |
+| `engine_tier` | `Tier` or null | The engine tier assigned (`system_one`, `specialised` or `tailored`); `null` for `outrider-scout`. |
+| `candidates` | array of `Candidate` | The assigned tier's untried candidates in `tier-drop plan`'s order; empty for `outrider-scout` and for a tier that awaits a disqualification. |
+| `stage0` | array | One `{ "tier", "status", "reason", "detail" }` per pre-LLM tier checked, in the order checked. `status` is `open`, `awaiting_disqualification` or `excluded`; `reason` is the skip reason of an `excluded` tier and `null` otherwise. |
+| `triggers` | array of strings | The typed triggers; `route.triggers` is rendered from them. `/1` holds `system_1_open`, `system_1_awaits_disqualification`, `specialized_slm_open`, `specialized_slm_awaits_disqualification`, `pre_llm_tiers_excluded` and `no_stage_1_inputs`. |
+| `inputs` | object | `task_sha256`, `registry_sha256` and `policy_sha256` (each the SHA-256 of the canonical JSON of the parsed record without any `record_sha256` key), and the sorted, deduplicated `disqualification_ids` and `attempt_ids` (this task's attempts only) passed to the engine. |
+| `inputs_sha256` | string | SHA-256 of the canonical JSON of `inputs`. |
+| `decided_at` | RFC 3339 UTC timestamp | The command line tool's clock when the route was made. The engine reads no clock. |
+| `record_sha256` | string | SHA-256 of the canonical JSON of this record without this field. |
+
+A `specialized-slm` route whose `stage0` shows `system_one` excluded before the assigned tier, with `system_1_exclusion` null or empty, is refused (`system_1_exclusion_missing`). `tier-drop ledger verify` covers `routes.jsonl` like every other ledger file.
+
 ## Derived ids and times
 
 Task and attempt ids are yours to supply; `tier-drop` generates ULID-shaped ids (26 characters, Crockford base32) only when you omit them. The other ids are derived from content, so the same evidence always gives the same id:
