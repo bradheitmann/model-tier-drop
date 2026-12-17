@@ -214,6 +214,20 @@ impl Stage {
         }
     }
 
+    pub fn allows(self, tier: AssignedTier, triggers: &[String]) -> bool {
+        self.allowed_tiers().contains(&tier) || self.allows_by_move_up(tier, triggers)
+    }
+
+    fn allows_by_move_up(self, tier: AssignedTier, triggers: &[String]) -> bool {
+        let moved_up_from_flash = Trigger::AssignedTierEmptyMovedUp {
+            tier: ExecutionTier::Flash,
+        }
+        .render();
+        self == Stage::PreDispatchExtreme
+            && tier == AssignedTier::Core
+            && triggers.contains(&moved_up_from_flash)
+    }
+
     pub fn allowed_tiers(self) -> &'static [AssignedTier] {
         match self {
             Stage::TierDropGate => &[AssignedTier::System1, AssignedTier::SpecializedSlm],
@@ -1039,11 +1053,16 @@ pub fn validate_route(route: &Route) -> Vec<Issue> {
         ));
     }
     let allowed = route.stage.allowed_tiers();
-    if !allowed.contains(&tier) {
+    if !route.stage.allows(tier, &route.triggers) {
+        let exception = if route.stage == Stage::PreDispatchExtreme && tier == AssignedTier::Core {
+            "; core is allowed there only with the trigger `assigned_tier_empty_moved_up: flash`"
+        } else {
+            ""
+        };
         issues.push(issue(
             "stage_tier_mismatch",
             format!(
-                "stage `{}` does not allow assigned_tier `{}`; it allows {}",
+                "stage `{}` does not allow assigned_tier `{}`; it allows {}{exception}",
                 route.stage.as_str(),
                 tier.as_str(),
                 allowed

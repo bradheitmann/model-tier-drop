@@ -548,23 +548,51 @@ fn move_up_skips_empty_core_to_frontier() {
 }
 
 #[test]
-fn move_up_from_flash_stops_at_core_when_core_has_a_model_and_pre_dispatch_refuses_core() {
+fn move_up_from_empty_flash_to_fitting_core_gives_core_at_pre_dispatch_extreme() {
     let v = without(registry_v3_value(), |m| !is_flash(m));
     let registry = registry_of(v);
-    let issues = refused_codes(route_in(
-        &task_generate(),
+    let t = task_generate();
+    let pre_dispatch = inputs(Some(flash_extreme()), None);
+    let d = routed(route_in(
+        &t,
         &registry,
         &[],
         &[],
         &Policy::default(),
-        Some(&inputs(Some(flash_extreme()), None)),
+        Some(&pre_dispatch),
     ));
-    assert_eq!(issues.len(), 1, "{issues:?}");
-    assert_eq!(issues[0].0, "stage_tier_mismatch");
-    assert!(
-        issues[0].1.contains("pre_dispatch_extreme") && issues[0].1.contains("`core`"),
-        "{issues:?}"
+    assert_eq!(tier_of(&d), (Stage::PreDispatchExtreme, AssignedTier::Core));
+    assert_eq!(d.engine_tier, Some(Tier::Frontier));
+    assert_eq!(
+        d.route.triggers,
+        vec![
+            "pre_llm_tiers_excluded",
+            "single_named_file",
+            "zero_fan_out",
+            "exact_change_specified",
+            "assigned_tier_empty_moved_up: flash"
+        ]
     );
+    assert_eq!(
+        d.triggers.last(),
+        Some(&Trigger::AssignedTierEmptyMovedUp {
+            tier: ExecutionTier::Flash
+        })
+    );
+    let mut ids = single_ids(&d.candidates);
+    ids.sort();
+    ids.dedup();
+    assert_eq!(ids, vec!["glm-5.3", "kimi-k3", "mistral-4", "qwen-3.8-max"]);
+    assert!(validate_route(&d.route).is_empty());
+    let rec = RouteRecord::new(
+        &t,
+        &d,
+        RouteInputs::of(&t, &registry, &Policy::default(), &[], &[]),
+        "2026-12-16T12:00:00Z",
+    );
+    assert!(validate_route_record(&rec).is_empty());
+    let back: RouteRecord = serde_json::from_value(serde_json::to_value(&rec).unwrap()).unwrap();
+    assert_eq!(back, rec);
 }
 
 #[test]

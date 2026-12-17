@@ -381,6 +381,57 @@ fn route_stage_tier_mismatch_is_refused() {
         }
     }
     assert_eq!(disallowed, 18);
+    let moved_up = |triggers: &[&str]| {
+        let mut r = a_route(
+            Stage::PreDispatchExtreme,
+            AssignedTier::Core,
+            valid_proof_for(AssignedTier::Core),
+        );
+        r.triggers = triggers.iter().map(|t| t.to_string()).collect();
+        validate_route(&r)
+    };
+    assert!(moved_up(&[
+        "pre_llm_tiers_excluded",
+        "single_named_file",
+        "zero_fan_out",
+        "exact_change_specified",
+        "assigned_tier_empty_moved_up: flash"
+    ])
+    .is_empty());
+    for triggers in [
+        &["pre_llm_tiers_excluded"][..],
+        &[
+            "pre_llm_tiers_excluded",
+            "assigned_tier_empty_moved_up: core",
+        ],
+        &["pre_llm_tiers_excluded", "assigned_tier_empty_moved_up"],
+    ] {
+        let issues = moved_up(triggers);
+        assert_eq!(codes(&issues), vec!["stage_tier_mismatch"], "{triggers:?}");
+        assert!(
+            issues[0]
+                .message
+                .contains("only with the trigger `assigned_tier_empty_moved_up: flash`"),
+            "{issues:?}"
+        );
+    }
+    for (stage, _) in STAGE_STRINGS {
+        for (tier, _) in TIER_STRINGS {
+            if ALLOWED_PAIRS.contains(&(stage, tier))
+                || (stage, tier) == (Stage::PreDispatchExtreme, AssignedTier::Core)
+            {
+                continue;
+            }
+            let mut r = a_route(stage, tier, valid_proof_for(tier));
+            r.triggers
+                .push("assigned_tier_empty_moved_up: flash".into());
+            assert_eq!(
+                codes(&validate_route(&r)),
+                vec!["stage_tier_mismatch"],
+                "{stage:?} {tier:?}"
+            );
+        }
+    }
 }
 
 #[test]
