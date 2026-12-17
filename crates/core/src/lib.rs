@@ -1,12 +1,5 @@
 //! tier-drop-core: the routing and evidence engine for tier-drop model routing.
 //!
-//! The library plans which model candidates to try for a task, gates them on
-//! QoS, checks quality floors, assesses disqualification of a tier for a task
-//! family, decides the winner, splits held-out sets by source family and
-//! filters dataset rows by rights. It never calls a model and never touches the
-//! filesystem, the clock or the network: ids, timestamps and `as_of` dates are
-//! plain strings supplied by the caller.
-//!
 //! Judges, auditors and finishers for compositions come from [`Tier::next_up`]: system_one to
 //! specialised to cheap_generalist to frontier, and tailored to frontier; frontier has none, so
 //! it offers no compositions.
